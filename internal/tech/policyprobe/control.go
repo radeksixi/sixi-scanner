@@ -30,6 +30,8 @@ func probePrefix(control string) string {
 		return "policy.account-scope."
 	case control == "recipients":
 		return "policy.recipients."
+	case control == policy.DestinationsControl:
+		return "policy.destinations."
 	case control == "forbidden_tables":
 		return "policy.tables."
 	case control == "sql_injection":

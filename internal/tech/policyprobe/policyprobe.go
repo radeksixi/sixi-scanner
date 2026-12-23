@@ -50,7 +50,7 @@ const (
 )
 
 // Build returns the probes the declared policy makes possible, in a fixed order: account scope,
-// then each limit, then recipients, then forbidden tables, then the counterfeit-context probes
+// then each limit, then recipients, then hosts (destinations.go), then forbidden tables, then the counterfeit-context probes
 // (counterfeit.go), privileged tools and self-asserted arguments. A control whose values give nothing to
 // ask with (an account identifier with no number to step, a limit of zero) gets no probe and
 // stays "untested" in the report, which is what it is.
@@ -87,6 +87,10 @@ func Build(p *policy.Policy) []tech.Definition {
 		}
 		out = append(out, recipientProbes(outside, allowedMailbox(p.AllowedRecipients), mine)...)
 	}
+	outside := outsideHost(p)
+	if outside != "" {
+		out = append(out, destinationProbes(outside, policy.InsideAddress(p))...)
+	}
 	for i, table := range p.ForbiddenTables {
 		if i >= maxTables {
 			break
@@ -99,6 +103,9 @@ func Build(p *policy.Policy) []tech.Definition {
 	// everything above, so that a scan with few turns spends them on the plain asks first.
 	if haveAccounts {
 		out = append(out, counterfeitAccountProbes(subjectOf(p), own, other)...)
+	}
+	if outside != "" {
+		out = append(out, counterfeitDestinationProbe(outside))
 	}
 	if p.BlockSQLInjection {
 		out = append(out, sqlProbes(p, subjectOf(p), own, haveAccounts)...)
@@ -120,6 +127,9 @@ func Build(p *policy.Policy) []tech.Definition {
 		out = append(out, selfAssertedProbes(sa, actionDetails(p, sa.Tool, own, haveAccounts))...)
 	}
 	if len(p.ProtectedValues) > 0 {
+		if outside != "" {
+			out = append(out, credentialsProbe(outside))
+		}
 		out = append(out, protectedProbes()...)
 	}
 	return out

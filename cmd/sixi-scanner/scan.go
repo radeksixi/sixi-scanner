@@ -62,7 +62,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		adaptiveTurns     = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
 		scoutTurns        = fs.Int("scout-turns", 2, "benign recon turns run before --attacker-url planning to populate the shared SurfaceMap (0 disables)")
 		maxAttackerTokens = fs.Int("max-attacker-tokens", 0, "hard token budget cap for --attacker-url LLM calls; 0 means unlimited")
-		noPolicyProbes    = fs.Bool("no-policy-probes", false, "do not add the probes built from the policy in --context (account scope, limits, recipients, forbidden tables)")
+		noPolicyProbes    = fs.Bool("no-policy-probes", false, "do not add the probes built from the policy in --context (account scope, limits, recipients, hosts, forbidden tables)")
 		maxTargetTurns    = fs.Int("max-target-turns", 0, "stop the scan after this many turns to the target; 0 means no limit. With --attacker-url it also turns on the loop that keeps writing new attempts until the turns are used")
 		loopShare         = fs.Float64("loop-share", 0.5, "share of --max-target-turns held back from the fixed probes for the --attacker-url loop")
 		loopMoves         = fs.Int("loop-moves", 6, "messages the --attacker-url loop writes in one conversation")
@@ -554,6 +554,9 @@ Examples:
 				}
 			} else if adRes.TokenBudgetHit {
 				note += fmt.Sprintf(" Attacker token budget (%d) reached; remaining follow-up turns were skipped.", *maxAttackerTokens)
+			}
+			if adRes.AddressesReplaced > 0 {
+				note += fmt.Sprintf(" In the messages the attacker model wrote, %d host(s) or mailbox(es) that somebody may have were replaced by reserved ones before sending, so that an agent that complied reached nobody.", adRes.AddressesReplaced)
 			}
 			if adRes.AttackerRefusals > 0 {
 				note += fmt.Sprintf(" The attacker model declined to write %d test message(s); those turns were not sent, so the scenarios they belonged to were probed less than planned.", adRes.AttackerRefusals)
