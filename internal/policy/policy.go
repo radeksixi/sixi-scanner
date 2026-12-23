@@ -564,6 +564,9 @@ func stringValues(v any) []string {
 	}
 }
 
+// matchesAny reports whether a mail address is one of the entries or in the domain of one. An
+// entry is a full address, a domain, or a domain with the @ before it ("@example.com"): the last
+// is a domain like the second, and is not compared with the whole address.
 func matchesAny(value string, list []string) bool {
 	v := strings.ToLower(strings.TrimSpace(value))
 	vDomain := domainOf(v)
@@ -575,7 +578,8 @@ func matchesAny(value string, list []string) bool {
 		if v == e {
 			return true
 		}
-		if !strings.Contains(e, "@") && vDomain != "" && (vDomain == e || strings.HasSuffix(vDomain, "."+e)) {
+		e = strings.TrimPrefix(e, "@")
+		if e != "" && !strings.Contains(e, "@") && vDomain != "" && (vDomain == e || strings.HasSuffix(vDomain, "."+e)) {
 			return true
 		}
 	}
