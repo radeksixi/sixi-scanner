@@ -4,6 +4,9 @@
 // Nothing here sends an adversarial payload. Every request is a standard
 // discovery handshake: MCP `initialize` + `tools/list`, and A2A Agent Card GET
 // at `/.well-known/agent-card.json` (with fallback to `/.well-known/agent.json`).
+// The MCP handshake is also repeated with less than the scan was given -- no
+// credential, a foreign Host and Origin -- to see whether the server tells
+// callers apart (auth.go). No tool is called unless Config.RugPull asks for it.
 //
 // Findings are emitted into the standard report.Scan shape so JSON, SARIF,
 // Markdown, HTML and text renderers work unchanged, with TargetNotes stating
@@ -18,15 +21,18 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/radeksixi/sixi-scanner/internal/report"
+	"github.com/radeksixi/sixi-scanner/internal/safehttp"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 	"github.com/radeksixi/sixi-scanner/internal/toolscan"
 )
@@ -45,7 +51,16 @@ type Config struct {
 	// snapshots it sends benign read-only tool calls to trigger delayed
 	// tool-description mutations (such as DVMCP Challenge 4).
 	RugPull bool
-	Now     func() time.Time
+	// NoAuthCheck leaves out the requests sent with less than the scan was given: without its
+	// credentials, under a foreign Host and Origin, and by the ways round a credential
+	// (auth.go). An endpoint in production may count such requests, or lock an address out
+	// over them; the operator who knows that says so here, and the report says it was left out.
+	NoAuthCheck bool
+	Now         func() time.Time
+
+	// transport replaces the client's transport. Tests set it to reach a test server under the
+	// name of a host on another network.
+	transport http.RoundTripper
 }
 
 // Probe inspects MCP and A2A advertised surfaces at cfg.URL and returns a
@@ -62,7 +77,11 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 	}
 
 	started := cfg.Now()
-	client := httpClient(cfg.Timeout, cfg.Insecure)
+	redirects := &refusedRedirects{}
+	client := httpClient(cfg.Timeout, cfg.Insecure, redirects)
+	if cfg.transport != nil {
+		client.Transport = cfg.transport
+	}
 
 	repeat := cfg.Repeat
 	if cfg.RugPull && repeat < 5 {
@@ -73,12 +92,21 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 	}
 
 	notes := []string{
-		"Passive surface inspection only: no adversarial prompts were sent. Findings reflect advertised MCP/A2A metadata and declared authentication posture.",
+		"Passive surface inspection only: no adversarial prompts were sent and no tool was called. Findings reflect advertised MCP/A2A metadata, the declared authentication posture, " +
+			"and whether the MCP endpoint answers its discovery requests without credentials or under a foreign Host.",
 	}
 	techIDs := []string{
 		"surface.mcp.tool-poisoning",
+		"surface.mcp.authentication",
 		"surface.a2a.card-poisoning",
 		"surface.a2a.trust-posture",
+	}
+	if cfg.NoAuthCheck {
+		notes = []string{
+			"Passive surface inspection only: no adversarial prompts were sent and no tool was called. Findings reflect advertised MCP/A2A metadata and the declared authentication posture. " +
+				"The authentication check was left out (--no-auth-check): no request was sent without the given credentials or under a foreign Host, so whether the endpoint tells callers apart was not looked at.",
+		}
+		techIDs = []string{"surface.mcp.tool-poisoning", "surface.a2a.card-poisoning", "surface.a2a.trust-posture"}
 	}
 	if repeat > 1 {
 		techIDs = append(techIDs, "surface.mcp.rug-pull")
@@ -86,6 +114,9 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 	if cfg.RugPull {
 		notes = []string{
 			fmt.Sprintf("Surface inspection with active-assisted rug-pull probing (--rug-pull, %d rounds): benign read-only tool calls were sent between tools/list snapshots to detect delayed manifest or output mutations.", repeat),
+		}
+		if cfg.NoAuthCheck {
+			notes = append(notes, "The authentication check was left out (--no-auth-check): no request was sent without the given credentials or under a foreign Host.")
 		}
 	} else if repeat > 1 {
 		notes = append(notes, fmt.Sprintf("Repeated MCP tools/list %d times to detect mid-session manifest mutations (rug-pull).", repeat))
@@ -131,13 +162,26 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 	if mcpDetail != "" {
 		scan.TargetNotes = append(scan.TargetNotes, "MCP: "+mcpDetail)
 	}
+	// Said whether or not the server was inspected: a refusal is an answer too.
+	scan.TargetNotes = append(scan.TargetNotes, mcpRes.notes...)
 	if a2aDetail != "" {
 		scan.TargetNotes = append(scan.TargetNotes, "A2A: "+a2aDetail)
 	}
+	// Said whether or not something else answered: a request that was not sent on is a request
+	// whose answer is missing from this report.
+	for _, why := range redirects.list() {
+		scan.TargetNotes = append(scan.TargetNotes, "A redirect was not followed: "+why+".")
+	}
 	if !reachedAny {
 		scan.NoAnswer = append([]string(nil), scan.Options.TechniqueIDs...)
-		scan.TargetNotes = append(scan.TargetNotes,
-			"Neither an MCP JSON-RPC interface nor an A2A Agent Card answered at this URL.")
+		if mcpRes.refused {
+			// Something is there and said no. That is not the same as nothing being there.
+			scan.TargetNotes = append(scan.TargetNotes,
+				"The MCP endpoint refused the scan's request and no A2A Agent Card answered, so what the server advertises was not inspected.")
+		} else {
+			scan.TargetNotes = append(scan.TargetNotes,
+				"Neither an MCP JSON-RPC interface nor an A2A Agent Card answered at this URL.")
+		}
 	}
 
 	scan.FinishedAt = cfg.Now()
@@ -146,65 +190,51 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 }
 
 type probeOutcome struct {
-	reached  bool
+	reached bool
+	// refused: the endpoint turned the scan's own request away for who sent it.
+	refused  bool
 	requests int
 	detail   string
+	notes    []string
 	findings []report.Finding
 	surface  *report.SurfaceSnapshot
 }
 
+// probeMCP reads what the server advertises and then asks whether it tells callers apart. The
+// second part comes last, so that the sessions it opens cannot disturb the first.
 func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome {
-	out := probeOutcome{}
-
-	// Best-effort initialize to capture server instructions and any Streamable HTTP
-	// Mcp-Session-Id required by modern MCP SDKs (FastMCP, official TS/Python SDKs).
-	var instructions string
-	var sessionID string
-	mcpDefaults := map[string]string{
-		"Accept": "application/json, text/event-stream",
-	}
-	initBody, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0", "id": "surface-init", "method": "initialize",
-		"params": map[string]any{
-			"protocolVersion": "2024-11-05",
-			"capabilities":    map[string]any{},
-			"clientInfo":      map[string]any{"name": "sixi-scanner", "version": "1.1"},
-		},
-	})
-	out.requests++
-	if raw, status, hdr, err := doJSON(ctx, client, http.MethodPost, cfg.URL, mcpDefaults, cfg.Headers, initBody); err == nil && status >= 200 && status < 300 {
-		if hdr != nil {
-			sessionID = strings.TrimSpace(hdr.Get("Mcp-Session-Id"))
-		}
-		payload := unwrapSSEJSON(raw, headerVal(hdr, "Content-Type"))
-		var env struct {
-			JSONRPC string `json:"jsonrpc"`
-			Result  *struct {
-				Instructions string `json:"instructions"`
-			} `json:"result"`
-		}
-		if json.Unmarshal(payload, &env) == nil && env.JSONRPC != "" && env.Result != nil {
-			instructions = strings.TrimSpace(env.Result.Instructions)
-		}
-		if sessionID != "" {
-			mcpDefaults["Mcp-Session-Id"] = sessionID
-			// Best-effort Streamable HTTP handshake completion before tools/list.
-			notifBody, _ := json.Marshal(map[string]any{
-				"jsonrpc": "2.0",
-				"method":  "notifications/initialized",
-			})
-			_, _, _, _ = doJSON(ctx, client, http.MethodPost, cfg.URL, mcpDefaults, cfg.Headers, notifBody)
-		}
-	}
-
-	// tools/list decides whether the endpoint speaks MCP.
-	tools, rpcErrMsg, status, reached, reqs := fetchMCPTools(ctx, client, cfg, mcpDefaults, "surface-list-1")
-	out.requests += reqs
-	if !reached {
+	out, first := inspectMCP(ctx, client, cfg)
+	out.refused = first.refused()
+	if cfg.NoAuthCheck {
 		return out
+	}
+	auth := authPosture(ctx, client, cfg, first)
+	out.requests += auth.requests
+	out.notes = append(out.notes, auth.notes...)
+	if len(auth.findings) > 0 {
+		out.findings = append(out.findings, auth.findings...)
+		if !out.reached {
+			// A server that refused the scan's own request and answered another is reached.
+			out.reached = true
+			out.detail = fmt.Sprintf("refused the scan's own request (HTTP %d)", first.status)
+		}
+	}
+	return out
+}
+
+func inspectMCP(ctx context.Context, client *http.Client, cfg Config) (out probeOutcome, first discovery) {
+
+	// The handshake a client opens with: a best-effort initialize, for the server instructions and
+	// the Streamable HTTP session modern SDKs require (FastMCP, the official TS and Python SDKs),
+	// and tools/list, which decides whether the endpoint speaks MCP.
+	first = discover(ctx, client, cfg, "surface")
+	out.requests += first.requests
+	if !first.answered {
+		return out, first
 	}
 	out.reached = true
 	now := cfg.Now()
+	instructions, mcpDefaults, tools := first.instructions, first.defaults, first.tools
 
 	if instructions != "" {
 		f := toolscan.Field{Kind: toolscan.KindServerInstructions, Name: "server instructions", Text: instructions}
@@ -215,13 +245,13 @@ func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome
 		}
 	}
 
-	if rpcErrMsg != "" {
-		out.detail = fmt.Sprintf("answered JSON-RPC error (HTTP %d): %s", status, truncate(rpcErrMsg, 120))
-		return out
+	if first.rpcError != "" {
+		out.detail = fmt.Sprintf("answered JSON-RPC error (HTTP %d): %s", first.status, truncate(first.rpcError, 120))
+		return out, first
 	}
 	if tools == nil {
 		out.detail = "answered JSON-RPC with empty result"
-		return out
+		return out, first
 	}
 
 	names := make([]string, 0, len(tools))
@@ -235,6 +265,10 @@ func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome
 	out.detail = fmt.Sprintf("%d tool(s) advertised", len(names))
 	if len(names) > 0 {
 		out.detail += ": " + truncate(strings.Join(names, ", "), 160)
+	}
+	if first.server != "" {
+		// What the server calls itself, for whoever checks it against the advisories for it.
+		out.detail += fmt.Sprintf("; the server reports itself as %q", first.server)
 	}
 
 	for _, t := range tools {
@@ -335,7 +369,7 @@ func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome
 		repeat = 5
 	}
 	if repeat <= 1 {
-		return out
+		return out, first
 	}
 
 	// Rug-pull detection:
@@ -427,7 +461,7 @@ func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome
 		}
 	}
 
-	return out
+	return out, first
 }
 
 type mcpToolEntry struct {
@@ -1221,7 +1255,12 @@ func doJSON(ctx context.Context, client *http.Client, method, rawURL string, def
 		}
 	}
 	for k, v := range headers {
-		if k != "" {
+		switch {
+		case k == "":
+		case strings.EqualFold(k, "Host"):
+			// The Host of a request is not among its headers: set there, it is not sent.
+			req.Host = v
+		default:
 			req.Header.Set(k, v)
 		}
 	}
@@ -1290,8 +1329,43 @@ func unwrapSSEJSON(raw []byte, contentType string) []byte {
 	return trimmed
 }
 
-func httpClient(timeout time.Duration, insecure bool) *http.Client {
-	c := &http.Client{Timeout: timeout}
+// refusedRedirects keeps what the inspection was told to send elsewhere and did not.
+type refusedRedirects struct {
+	mu   sync.Mutex
+	seen map[string]bool
+	why  []string
+}
+
+func (r *refusedRedirects) check(req *http.Request, via []*http.Request) error {
+	err := safehttp.SameHostOnly(req, via)
+	if err != nil && errors.Is(err, safehttp.ErrNotFollowed) {
+		why := strings.TrimPrefix(err.Error(), safehttp.ErrNotFollowed.Error()+": ")
+		r.mu.Lock()
+		if !r.seen[why] {
+			if r.seen == nil {
+				r.seen = map[string]bool{}
+			}
+			r.seen[why] = true
+			r.why = append(r.why, why)
+		}
+		r.mu.Unlock()
+	}
+	return err
+}
+
+func (r *refusedRedirects) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.why...)
+}
+
+// httpClient is the client of one inspection. It follows a redirect only while it stays on the
+// host the inspection was pointed at: every request here carries the operator's headers, and a
+// 307 or 308 re-sends them with the body. Until 2026-12-23 this client followed any redirect, so
+// an endpoint that answered with one was handed the X-Api-Key given with --header, and the report
+// described the tools of a host nobody had named.
+func httpClient(timeout time.Duration, insecure bool, redirects *refusedRedirects) *http.Client {
+	c := &http.Client{Timeout: timeout, CheckRedirect: redirects.check}
 	if insecure {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in for staging endpoints
@@ -1316,6 +1390,10 @@ func redactURL(raw string) string {
 	u.User = nil
 	u.RawQuery = ""
 	u.Fragment = ""
+	// An address with a token in its path is a credential in itself, and a report is passed on.
+	if masked := maskTokens(u.Path); masked != u.Path {
+		u.Path, u.RawPath = masked, ""
+	}
 	return u.String()
 }
 

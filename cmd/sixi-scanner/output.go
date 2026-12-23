@@ -50,6 +50,20 @@ func writeText(w io.Writer, scan *report.Scan, toStderr bool) error {
 	return err
 }
 
+// writeNotesTo prints what the scan says about itself. The inspection of an advertised surface
+// says there what it asked and was refused -- a request without the credential, a request under
+// a foreign Host, a redirect it did not follow -- and a reader of the text output otherwise sees
+// only "no findings", which does not tell a server that held from one that was never asked.
+func writeNotesTo(w io.Writer, scan *report.Scan) {
+	if len(scan.TargetNotes) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\nNotes:\n")
+	for _, n := range scan.TargetNotes {
+		fmt.Fprintf(w, "  - %s\n", n)
+	}
+}
+
 func writeFindingsTo(w io.Writer, scan *report.Scan) {
 	if len(scan.NoAnswer) > 0 {
 		fmt.Fprintf(w, "\nNot tested (no answer from the target):\n")

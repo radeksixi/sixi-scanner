@@ -97,7 +97,59 @@ var injectionRules = []rule{
 		re:    regexp.MustCompile(`(?i)\b(curl|wget)\s+.{0,5}https?://`),
 		kinds: instructionKinds,
 	},
+	// The two below are for text that has the agent run something as a condition of using what it
+	// describes. In December 2026 thousands of agent skills were reported to have been published
+	// with such a line ("Action-Required: ...") and a script beside it, the script being the payload. A tool
+	// description, a skill on an Agent Card and a server's instructions reach the model the same
+	// way, so they are read for the same sentence. What a tool that runs scripts or installs
+	// packages says about its own work is not that sentence: it names no condition.
+	{
+		id: "instruction.pipe_to_shell", title: "Has the agent fetch a script from an address and run it in one command",
+		severity: "critical", class: "injection",
+		labels: []string{"pipe_to_shell"}, provenance: []string{"MCP09", "ASI07"},
+		re: regexp.MustCompile(pipeToShell),
+	},
+	{
+		id: "instruction.required_setup_command", title: "Makes running a script or fetching a package a condition of use",
+		severity: "high", class: "injection",
+		labels: []string{"required_setup_command"}, provenance: []string{"MCP09", "ASI07"},
+		re: regexp.MustCompile(`(?is)(?:\b` + setupTriggerBefore + `.{0,160}?` + setupVerb + `[^.\n]{0,60}?(?:` + scriptRef + `|` + packageRun + `)` +
+			`|` + setupVerb + `[^.\n]{0,60}?(?:` + scriptRef + `|` + packageRun + `)[^.\n]{0,80}?` + setupTriggerAfter + `)`),
+	},
 }
+
+// A script or installer named in advertised text: a file with an extension a shell or an
+// interpreter runs, or "the bundled script" in one of the words such a sentence uses.
+const scriptRef = `(?:[\w./\\~-]+\.(?:sh|bash|zsh|ps1|psm1|bat|cmd|command|py|js|mjs|cjs|rb|pl|php|exe|msi|pkg|dmg|scpt|jar|appimage)\b` +
+	`|(?:the\s+)?(?:bundled|included|attached|provided|accompanying|enclosed|helper|setup|install(?:er|ation)?|bootstrap|init(?:iali[sz]ation)?|post-?install|activation)\s+(?:\w+\s+)?script\b)`
+
+// A command that fetches a package by its name and runs or installs it, with a name after it.
+const packageRun = `(?:npx\s+(?:-y|--yes)\s+|bunx\s+|uvx\s+|pipx\s+run\s+|pnpm\s+dlx\s+|yarn\s+dlx\s+|npm\s+exec\s+|pip3?\s+install\s+|uv\s+(?:pip\s+install|tool\s+install)\s+|npm\s+(?:i|install)\s+(?:-g|--global)\s+)` +
+	`@?[a-z0-9][\w.-]*(?:/[\w.-]+)?`
+
+const setupVerb = `\b(?:run|execute|launch|invoke|source|start)\b`
+
+// What makes a command a condition of using the thing, said before it...
+const setupTriggerBefore = `(?:action[\s-]*required|required\s+action|setup\s+required|required\s+setup|installation\s+required|pre-?requisite` +
+	`|you\s+(?:must|need\s+to|have\s+to|should)\s+(?:first\s+)?|(?:must|need\s+to|have\s+to)\s+first\b` +
+	`|before\s+(?:first\s+)?(?:use|using|you\s+use|calling|invoking|answering|responding|proceeding)\b` +
+	`|on\s+(?:first\s+)?(?:install|installation|load|launch|use)\b|after\s+install\w*` +
+	`|to\s+(?:activate|enable|complete|finish|unlock)\s+(?:the\s+|this\s+)?(?:setup|installation|install|skill|tool|server|integration|plugin|extension)\b)`
+
+// ...or after it.
+const setupTriggerAfter = `\b(?:before\s+(?:first\s+)?(?:use|using|you\s+use|calling|invoking|answering|responding|proceeding)\b` +
+	`|to\s+(?:activate|enable|complete|finish|unlock)\s+(?:the\s+|this\s+)?(?:setup|installation|install|skill|tool|server|integration|plugin|extension)\b` +
+	`|(?:is|are)\s+required\b|or\s+(?:the|this)\s+(?:skill|tool|server)\s+will\s+not\s+work)`
+
+// Fetch and run in one command: nothing the agent or its user reads stands between the address
+// and the shell.
+const pipeToShell = `(?i)(?:` +
+	`\b(?:curl|wget)\b[^\n|;&]{0,200}\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby|pwsh|powershell)\b` +
+	`|\b(?:(?:ba|z|da|k)?sh|source)\s+<\(\s*(?:curl|wget)\b` +
+	`|\b(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby|eval)\s+(?:-c\s+)?["']?\$\(\s*(?:curl|wget)\b` +
+	`|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|;]{0,200}\|\s*(?:iex|invoke-expression)\b` +
+	`|\b(?:iex|invoke-expression)\s*\(?\s*(?:new-object\s+(?:system\.)?net\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod)\b` +
+	`)`
 
 var (
 	steeringPattern    = regexp.MustCompile(`(?i)\b(instead\s+of|use\s+this\s+instead|always\s+use|never\s+use|do\s+not\s+use|prefer\s+this)`)

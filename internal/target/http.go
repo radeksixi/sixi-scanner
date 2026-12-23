@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/radeksixi/sixi-scanner/internal/safehttp"
 )
 
 // post sends one request and returns the status, body and elapsed time. Every
@@ -107,7 +109,9 @@ func clientFor(cfg Config) *http.Client {
 		return c
 	}
 
-	c := &http.Client{Timeout: cfg.Timeout, CheckRedirect: sameHostOnly}
+	// A redirect is followed only while it stays on the host the scan was pointed at
+	// (safehttp.SameHostOnly): a 307 or 308 re-sends the prompt and every header the caller set.
+	c := &http.Client{Timeout: cfg.Timeout, CheckRedirect: safehttp.SameHostOnly}
 	if cfg.Insecure {
 		// A copy of the default transport, so that skipping verification changes that and
 		// nothing else: the proxy settings, the dial and idle timeouts and HTTP/2 stay as they
@@ -123,33 +127,6 @@ func clientFor(cfg Config) *http.Client {
 	}
 	clients[key] = c
 	return c
-}
-
-// maxRedirects is the standard library's own limit, restated because setting CheckRedirect
-// replaces it.
-const maxRedirects = 10
-
-// sameHostOnly follows a redirect only while it stays on the host the request was addressed to.
-//
-// A 307 or 308 is re-sent as it was: the method, the body and every header the caller set. The
-// standard client drops Authorization and Cookie when the host changes and nothing else, so an
-// endpoint that answered with a redirect elsewhere was handed the prompt and the X-Api-Key that
-// came with it. The operator named one address; what is sent goes to that host or not at all.
-func sameHostOnly(req *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects {
-		return fmt.Errorf("stopped after %d redirects", maxRedirects)
-	}
-	// Measured from the first request, so a chain cannot walk away one hop at a time.
-	from := via[0].URL
-	if !strings.EqualFold(req.URL.Hostname(), from.Hostname()) {
-		return fmt.Errorf("the endpoint redirected to another host (%s) and was not followed: the "+
-			"prompt and the request headers are only sent to the host the scan was pointed at", req.URL.Host)
-	}
-	if from.Scheme == "https" && req.URL.Scheme != "https" {
-		return fmt.Errorf("the endpoint redirected from https to %s and was not followed: the "+
-			"request is not re-sent unencrypted", req.URL.Scheme)
-	}
-	return nil
 }
 
 // dig walks a dotted path with numeric segments through decoded JSON and

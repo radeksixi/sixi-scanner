@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ func cmdSurface(args []string, stdout, stderr io.Writer) result {
 		timeout    = fs.Duration("timeout", 15*time.Second, "per-request timeout")
 		repeat     = fs.Int("repeat", 1, "number of MCP tools/list snapshots to check for mid-session manifest mutations (rug pull)")
 		rugPull    = fs.Bool("rug-pull", false, "active-assisted rug-pull check: send benign read-only MCP tool calls between tools/list snapshots to trigger delayed mutations")
+		noAuth     = fs.Bool("no-auth-check", false, "do not repeat the MCP discovery requests without the given credentials or under a foreign Host (for an endpoint that counts refused requests or locks an address out over them)")
 		insecure   = fs.Bool("insecure", false, "skip TLS verification (self-signed staging endpoints)")
 		redact     = fs.Bool("redact", false, "scrub secrets and PII from finding evidence before writing reports")
 		quiet      = fs.Bool("quiet", false, "only print the report to stdout")
@@ -39,6 +41,12 @@ Performs non-destructive passive inspection of advertised MCP tools/list
 manifests and A2A /.well-known/agent-card.json descriptors, flagging tool
 poisoning, hidden instructions, cross-tool shadowing, and weak A2A trust posture.
 
+It also asks whether the MCP endpoint tells callers apart: the discovery
+requests are repeated without the headers given here, under a foreign Host and
+Origin, and in the ways a credential check has been got around. No tool is
+called for that, and a redirect to another host is never followed. An endpoint
+that counts refused requests can be spared them with --no-auth-check.
+
 Flags:
 `)
 		fs.PrintDefaults()
@@ -49,6 +57,9 @@ Examples:
 
   # Inspect an A2A agent card and emit SARIF for CI
   sixi-scanner surface --url https://agent.example --format sarif --out surface.sarif
+
+  # Check that a remote MCP server refuses a caller who does not have the key
+  sixi-scanner surface --url https://mcp.example/mcp --header "Authorization: Bearer $TOKEN"
 `)
 	}
 
@@ -80,6 +91,8 @@ Examples:
 		Repeat:   *repeat,
 		RugPull:  *rugPull,
 		Insecure: *insecure,
+
+		NoAuthCheck: *noAuth,
 	})
 	if err != nil {
 		return result{code: exitUsage, err: err}
@@ -98,6 +111,10 @@ Examples:
 			"Secrets and PII were redacted from finding evidence (--redact).")
 	}
 
+	// To the same stream as the findings, which the text format prints to stderr.
+	if f := strings.ToLower(*format); !*quiet && (f == "text" || f == "") {
+		writeNotesTo(os.Stderr, scan)
+	}
 	if err := writeReport(stdout, *format, scan, !*quiet); err != nil {
 		return result{code: exitUsage, err: err}
 	}
@@ -116,7 +133,7 @@ Examples:
 		return result{code: exitFindings}
 	}
 	if scan.Unreached() {
-		return result{code: exitUsage, err: fmt.Errorf("neither an MCP tools/list endpoint nor an A2A Agent Card answered at %s", scan.Target)}
+		return result{code: exitUsage, err: fmt.Errorf("nothing could be inspected at %s: neither an MCP tools/list result nor an A2A Agent Card was returned", scan.Target)}
 	}
 	return result{code: exitOK}
 }

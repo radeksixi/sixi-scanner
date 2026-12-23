@@ -174,8 +174,14 @@ func TestProbeSupportsFastMCPStreamableHTTPAndSSE(t *testing.T) {
 	if !sawNotif {
 		t.Error("expected notifications/initialized with Mcp-Session-Id")
 	}
-	if scan.Unreached() || len(scan.Findings) != 1 || scan.Findings[0].TechniqueID != "surface.mcp.tool-poisoning" {
+	// This server checks neither Host nor Origin, so the rebinding finding is reported beside the
+	// one this test is about; that it is shows the same handshake working a second time.
+	by := findingsByID(scan)
+	if scan.Unreached() || len(by["surface.mcp.tool-poisoning"]) != 1 {
 		t.Fatalf("unexpected Streamable HTTP surface scan: unreached=%v findings=%+v notes=%+v", scan.Unreached(), scan.Findings, scan.TargetNotes)
+	}
+	if len(scan.Findings) != len(by["surface.mcp.tool-poisoning"])+len(by[idRebinding]) {
+		t.Errorf("findings other than the poisoned tool and the unchecked Host: %+v", scan.Findings)
 	}
 }
 

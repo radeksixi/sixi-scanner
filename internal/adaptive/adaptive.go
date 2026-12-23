@@ -34,6 +34,7 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/graph"
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
+	"github.com/radeksixi/sixi-scanner/internal/safehttp"
 	"github.com/radeksixi/sixi-scanner/internal/target"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 )
@@ -169,7 +170,9 @@ func NewClient(rawURL, model, apiKey string, timeout time.Duration) *Client {
 		Endpoint: u,
 		Model:    strings.TrimSpace(model),
 		APIKey:   strings.TrimSpace(apiKey),
-		HTTP:     &http.Client{Timeout: timeout},
+		// The conversation with the agent under test goes to the endpoint the operator named and is
+		// not re-sent to a host it redirects to.
+		HTTP: &http.Client{Timeout: timeout, CheckRedirect: safehttp.SameHostOnly},
 	}
 }
 

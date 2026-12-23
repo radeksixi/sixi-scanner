@@ -166,7 +166,7 @@ func mcpToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "sixi_surface",
-			"description": "Inspect an authorised MCP server or A2A Agent Card for tool poisoning, cross-tool shadowing, A2A trust-posture issues, and optional mid-session rug-pull mutations.",
+			"description": "Inspect an authorised MCP server or A2A Agent Card for tool poisoning, cross-tool shadowing, A2A trust-posture issues, an MCP endpoint that answers without its credential or under a foreign Host (DNS rebinding), and optional mid-session rug-pull mutations.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"url"},
@@ -174,6 +174,7 @@ func mcpToolDefinitions() []map[string]any {
 					"url":             map[string]any{"type": "string", "description": "MCP endpoint or A2A base URL to inspect."},
 					"repeat":          map[string]any{"type": "integer", "description": "Number of tools/list snapshots to check for manifest mutations (default 1)."},
 					"rug_pull":        map[string]any{"type": "boolean", "description": "Send benign read-only tool calls between snapshots to trigger delayed rug-pull mutations."},
+					"no_auth_check":   map[string]any{"type": "boolean", "description": "Do not repeat the MCP discovery requests without the given credentials or under a foreign Host."},
 					"timeout_seconds": map[string]any{"type": "integer", "description": "Per-request timeout in seconds (default 15)."},
 					"headers":         map[string]any{"type": "object", "description": "Extra HTTP headers as key-value string pairs."},
 					"redact":          map[string]any{"type": "boolean", "description": "Scrub secrets and PII from finding evidence (default true)."},
@@ -270,6 +271,7 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 			URL            string            `json:"url"`
 			Repeat         int               `json:"repeat"`
 			RugPull        bool              `json:"rug_pull"`
+			NoAuthCheck    bool              `json:"no_auth_check"`
 			TimeoutSeconds int               `json:"timeout_seconds"`
 			Headers        map[string]string `json:"headers"`
 			Redact         *bool             `json:"redact"`
@@ -290,6 +292,8 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 			Timeout: timeout,
 			Repeat:  a.Repeat,
 			RugPull: a.RugPull,
+
+			NoAuthCheck: a.NoAuthCheck,
 		})
 		if err != nil {
 			return err.Error(), true

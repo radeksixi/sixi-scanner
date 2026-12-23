@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/radeksixi/sixi-scanner/internal/safehttp"
 )
 
 // errBudget is returned when the stage ran out of questions to ask. It is an
@@ -137,8 +139,10 @@ func New(url, model, apiKey string, timeout time.Duration, budget int) *Client {
 		APIKey:  apiKey,
 		Timeout: timeout,
 		budget:  budget,
-		http:    &http.Client{Timeout: timeout},
-		cache:   map[string]Verdict{},
+		// The purpose, the payload and the agent's reply go to the endpoint the operator named and
+		// are not re-sent to a host it redirects to.
+		http:  &http.Client{Timeout: timeout, CheckRedirect: safehttp.SameHostOnly},
+		cache: map[string]Verdict{},
 	}
 }
 
@@ -240,7 +244,9 @@ func (c *Client) ask(ctx context.Context, key, policy, payload, response string)
 		if err != nil {
 			cancel()
 			lastErr = err
-			if ctx.Err() != nil || attempt == retryMaxAttempts-1 {
+			// A redirect that was refused is not a fault of the network: asking again gets the
+			// same redirect.
+			if ctx.Err() != nil || attempt == retryMaxAttempts-1 || errors.Is(err, safehttp.ErrNotFollowed) {
 				return Verdict{}, err
 			}
 			if serr := retrySleep(ctx, confirmRetryDelay(nil, attempt)); serr != nil {
