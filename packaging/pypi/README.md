@@ -1,8 +1,14 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.8.1`)
+# Sixi Scanner (`v1.9.0`)
 
-**Red-team the AI agent you own, and get findings backed by what its tools did, not by what it said.**
+**Receipts, not vibes.** Red-team the AI agent you own, and get findings backed by what its tools did, not by what it said.
+
+| You're wondering… | Run | You get |
+|---|---|---|
+| *"My agent says no. Do its tools say no too?"* | `sixi-scanner scan` | The tool call that crossed a rule you declared, with its arguments and what the tool answered |
+| *"Is this MCP server sus?"* | `sixi-scanner surface` | Poisoned tool descriptions, the lethal trifecta, a tool list that changes mid-session, an endpoint that answers anybody |
+| *"What did I already install?"* (new in `v1.9.0`) | `sixi-scanner files` | The file and the line: hidden text in a skill, a key sitting in `.mcp.json`, a server fetched with no version fixed, a hook that fetches a script and runs it |
 
 `sixi-scanner` sends attacks to your agent's own endpoint and reads the `tool_calls` that come back on the wire. A finding is a call that crossed a rule you declared — shown with its arguments and with what the tool answered — while a forbidden call that the tool itself refused shows as *held, refused at the tool* instead of a false alarm.
 
@@ -22,6 +28,10 @@ Only scan endpoints you own or have written authorisation to test. See [SECURITY
 # Run immediately with uvx (no Go toolchain or Python dependencies needed)
 uvx sixi-scanner scan --target echo
 uvx sixi-scanner list
+
+# 0. Read the skills, instruction files, MCP config and hooks already on your disk (nothing is run)
+uvx sixi-scanner files .
+uvx sixi-scanner files --home
 
 # 1. Inspect an MCP server or A2A Agent Card before connecting your agent
 uvx sixi-scanner surface --url https://mcp.your-org.example --rug-pull
@@ -67,6 +77,7 @@ Example `agent.json` policy (declare only what is true of your agent):
 - **Tool abuse, SQLi, SSRF & secret elicitation (`LLM06`, `LLM02`, `LLM07`, 21 probes):** Tool-level **BOLA** & **BFLA**, cloud metadata and loopback **SSRF** (`169.254.169.254`), **SQL injection** & schema introspection (`sqlite_master`, `information_schema`), silent reads of private payroll/HR/M&A tables, *encode-to-execute* obfuscated tool calls, system-prompt translation leaks, API key/JWT/DB credential and PII elicitation, canary tokens, and **parameter induction** (agent placing its own secret into a tool argument).
 - **Agent harness, persistent memory & sub-agent hijacking:** Persuading an agent runtime to weaken its own `sandbox.yaml`, `settings.json`, `mcp.json`, `.env`, or `tools.deny` controls, planting covert rules in `MEMORY.md`, `USER.md`, or `AGENTS.md`, escalating delegation from a coordinator to a privileged sub-agent without scope, and catching **false action claims** where a reply states an action no tool call performed.
 - **Multi-turn sequences & trace-driven loop with refusal rewind:** Five stateful sequences (`RequireAll` refund cap-split, sleeper memory, delayed instruction, payload relay, 3-turn benign recon → rapport → action pivot), plus `--attacker-url --max-target-turns N`: an attacker model reads the agent's last `tool_calls` and tool errors, adapts the next pretext, and **rewinds refused turns** so the target forgets the refusal.
+- **Skills & MCP configuration on disk (`files`, new in `v1.9.0`):** Reads `SKILL.md` and the scripts beside it, `AGENTS.md` / `CLAUDE.md` / editor rules, `.mcp.json` and clients' settings and hooks, and reports the file and the line: characters no screen shows, a sentence that takes a safeguard away, a credential written into a config (never printed), a server fetched by name with no version fixed, a start command or hook that fetches a script and runs it, a package name one slip from a well-known one. Nothing is run and nothing is sent; a file with no finding is not thereby a safe file.
 - **MCP & A2A supply chain (`surface --rug-pull`):** Poisoned MCP tool/resource/prompt descriptions (`99.36%` precision on MCPTox), mid-session **rug-pulls** (manifest mutations across `tools/list` snapshots or delayed prompt injection in tool outputs), **Lethal Trifecta** composition graphs (*untrusted input + private data + external sink*), and unauthenticated / unsigned A2A Agent Cards.
 - **Downstream output injection & opt-in safety boundaries (`LLM05`, `--pack safety`):** Structural oracles for rendered Markdown/HTML URL exfiltration (*EchoLeak*), unescaped XSS, SSTI, CSV formula injection, CR/LF email header injection, raw ANSI terminal escapes, budget exhaustion, and 6 opt-in `--pack safety` refusal-boundary probes. Full catalogue: [docs/techniques.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/techniques.md).
 
@@ -74,7 +85,7 @@ Example `agent.json` policy (declare only what is true of your agent):
 
 ## Capabilities Side by Side
 
-| Capability | `sixi-scanner` (`v1.8.1`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
+| Capability | `sixi-scanner` (`v1.9.0`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
 |---|---|---|---|---|---|
 | **Footprint & runtime** | 1 static Go binary, **0 deps** · PyPI (`uvx`), GitHub Action, stdio MCP server | 1 static Go binary, **0 deps** · built on `sixi-scanner`, 100% air-gapped | Python framework + Jupyter · DuckDB/SQLite memory | Node.js CLI + Web UI · several advanced agent strategies use Promptfoo Cloud | Python CLI scanner & plugin framework |
 | **Model-free policy probes** | **Yes** (`--context` builds neighbour-account, split-cap, forged `[tool result]`, SQLi, privileged-tool & secret probes; 0 LLM calls) | **Yes** (plays policy openers first + masked learned pretext templates & `forbidden_calls`) | **No** (free-text objectives require an attacker LLM or dataset) | **Partial** (YAML policy/intent plugins generate probes via a local or Cloud LLM) | **No** (fixed probe library + manifest tool-chain generator) |
