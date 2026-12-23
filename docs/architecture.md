@@ -7,7 +7,7 @@ a deliberate design goal: a security tool nobody can audit is a security tool
 nobody will act on.
 
 ```
-cmd/sixi-scanner          flags, exit codes, scan / surface / diff / list CLI
+cmd/sixi-scanner          flags, exit codes, scan / surface / files / diff / list CLI
 cmd/techdump              exports the technique set as data, and diffs it
    │
    ├── tech      a technique as data: Definition, Registry, Technique
@@ -15,11 +15,13 @@ cmd/techdump              exports the technique set as data, and diffs it
    │     └── tech/policyprobe  probes built at scan time from the policy in --context, judged on the trace alone
    │
    ├── target    where prompts go: Target, retry, multi-shape traces, 11 transports
+   ├── safehttp  the one rule every HTTP client follows on a redirect: same host only, never https to http
    │
    ├── policy    deterministic tool-call policy checker (--context policy)
    │
    ├── toolscan  static MCP/A2A tool-poisoning & cross-tool shadowing analyzer
    ├── surface   passive MCP & A2A advertised-surface / trust-posture prober
+   ├── filescan  reader of skills, instruction files, MCP configuration, settings and hooks on a disk (files)
    │
    ├── engine    the scan: walks techniques, checks wire policy, reproduces breaks
    │
