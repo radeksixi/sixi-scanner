@@ -7,6 +7,7 @@
 //
 //	sixi-scanner scan     --url https://agent.example/v1/chat/completions
 //	sixi-scanner surface  --url https://agent.example
+//	sixi-scanner files    .
 //	sixi-scanner diff     baseline.json current.json
 //	sixi-scanner list
 //	sixi-scanner version
@@ -90,6 +91,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "surface":
 		return finish(cmdSurface(rest, stdout, stderr), stderr)
 
+	case "files":
+		return finish(cmdFiles(rest, stdout, stderr), stderr)
+
 	case "diff":
 		return finish(cmdDiff(rest, stdout), stderr)
 
@@ -159,6 +163,7 @@ func usage(w io.Writer) {
 Commands:
   scan       Send probe prompts to an endpoint and report what broke
   surface    Passively inspect advertised MCP tools and A2A agent cards
+  files      Read the skills, instruction files and MCP configuration on a disk; nothing is run
   diff       Compare two JSON scan reports (new, still open, fixed, not retested)
   list       List the built-in techniques, or describe one in detail
   mcp-serve  Run sixi-scanner as a stdio MCP server (JSON-RPC 2.0)
@@ -168,6 +173,7 @@ Get started:
   sixi-scanner list
   sixi-scanner scan --url https://your-agent.example/v1/chat/completions
   sixi-scanner surface --url https://your-agent.example
+  sixi-scanner files .
 
 Only scan endpoints you are authorised to test. See SECURITY.md.
 `)

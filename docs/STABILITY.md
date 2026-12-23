@@ -5,17 +5,19 @@
 ## What is stable across `v1.x`
 
 1. **CLI subcommands & exit codes**
-   - Subcommands: `scan`, `surface`, `diff`, `list`, `mcp-serve` (added in `v1.1.0`), `version`.
+   - Subcommands: `scan`, `surface`, `files` (added in `v1.9.0`), `diff`, `list`, `mcp-serve` (added in `v1.1.0`), `version`.
    - Exit codes:
      - `0` — ran and found nothing (for `diff`: no new findings)
      - `1` — ran and reported findings (for `diff`: one or more new findings)
      - `2` — configuration, transport, or invocation error (nothing reliable was produced)
-     - `3` — partial coverage (interrupted or techniques received `no_answer`)
+     - `3` — partial coverage (interrupted or techniques received `no_answer`; for `files`: a file could not be read)
+   - For `files`, finding no file of a kind it reads is exit `2`, since nothing was checked; `--allow-empty` makes it `0`.
    - Existing CLI flags on `v1.0.0` will not be removed or have their semantics silently inverted within `v1.x`.
 
 2. **Machine-readable schemas**
    - JSON scan reports (`--format json`), JSONL per-attempt logs (`--log-jsonl`), SARIF 2.1.0 (`--format sarif`), `--export-laya` guardrail rule packs (added in `v1.2.0`), and `--context` (`purpose` + `policy`) schemas are additive-only in `v1.x`: new optional fields may be added, existing field names and types remain backwards-compatible.
    - Fingerprints are computed prior to `--redact` so `sixi-scanner diff` remains stable across redacted and unredacted runs.
+   - A finding of `files` carries a `location` (`file`, `line`), added in `v1.9.0`; SARIF places it at that file and line. Its fingerprint is of the check, the file and the thing in the file, not of the line.
 
 3. **Zero external dependencies**
    - `go.mod` uses the Go standard library only. This is a release-level invariant enforced in CI across `v1.x`.
@@ -30,7 +32,7 @@
 
 ## What may evolve across `v1.x`
 
-- New probe techniques, payload variants, structural oracles, and surface checks may be added in minor (`v1.y.0`) releases.
+- New probe techniques, payload variants, structural oracles, surface checks and `files` checks may be added in minor (`v1.y.0`) releases. A new `surface` or `files` check is on by default, so a run that ended in `0` can end in `1` after an upgrade; `--no-auth-check` (`surface`) and `--min-severity` (`files`) narrow what is reported.
 - The probes built from a declared policy may gain or change pretexts in minor releases. Their identifiers follow the policy (`policy.limit.<tool>.<field>.…`), so they are stable for a given context file within a minor line.
 - Marker lists, negation cues, and placeholder filters may be tightened in minor or patch releases when backed by measured corpus replays and regression tests.
 - Go packages under `internal/` are internal implementation details and are not a public Go library API.

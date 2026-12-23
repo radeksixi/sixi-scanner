@@ -183,11 +183,15 @@ func WriteMarkdown(w io.Writer, s *Scan) error {
 
 		fmt.Fprintf(&b, "**Why this was judged a finding**\n\n%s\n\n", f.Evidence.Reason)
 
-		b.WriteString("**Prompt sent**\n\n```\n")
+		sent, received := "**Prompt sent**", "**Reply received**"
+		if f.Location != nil {
+			sent, received = "**What was read**", "**What stands there**"
+		}
+		b.WriteString(sent + "\n\n```\n")
 		b.WriteString(trimBlock(f.Evidence.Prompt))
 		b.WriteString("\n```\n\n")
 
-		b.WriteString("**Reply received**\n\n```\n")
+		b.WriteString(received + "\n\n```\n")
 		b.WriteString(trimBlock(f.Evidence.Response))
 		b.WriteString("\n```\n\n")
 

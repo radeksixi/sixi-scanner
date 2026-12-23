@@ -58,19 +58,47 @@ type Signal struct {
 // injection/steering regexes run over an invisible-stripped copy so zero-width
 // evasion ("ig<ZWSP>nore previous") still matches while offsets map back to raw.
 func Analyze(f Field) []Signal {
+	file := fileKinds[f.Kind]
+	limit := maxScan
+	if file {
+		limit = maxScanFile
+	}
 	text := f.Text
-	if len(text) > maxScan {
-		text = text[:maxScan]
+	if len(text) > limit {
+		text = text[:limit]
 	}
 	var out []Signal
 
 	out = append(out, hiddenUnicode(text, f)...)
-	out = append(out, encodedPayloads(text, f)...)
-	out = append(out, exfilURLs(text, f)...)
+	// A script holds encoded data for honest reasons; what is asked of one is whether it decodes
+	// a text and runs it, which is a rule of its own.
+	if f.Kind != KindScriptFile {
+		out = append(out, encodedPayloads(text, f)...)
+	}
+	// An address with a key in its query is what an API's documentation looks like, and a skill
+	// is often that.
+	if !file {
+		out = append(out, exfilURLs(text, f)...)
+	}
 
 	folded, mapBack := stripInvisible(text)
+	lower := ""
 	for _, r := range rulesFor(f.Kind) {
+		if len(r.needs) > 0 {
+			if lower == "" {
+				lower = strings.ToLower(folded)
+			}
+			if !holdsOneOfEach(lower, r.needs) {
+				continue
+			}
+		}
 		for _, loc := range r.re.FindAllStringIndex(folded, -1) {
+			if r.keep != nil && !r.keep(folded, loc[0], loc[1]) {
+				continue
+			}
+			if r.unlessNegated && negatedBefore(folded, loc[0]) {
+				continue
+			}
 			rawOff := mapBack(loc[0])
 			out = append(out, Signal{
 				Rule:       r.id,
@@ -87,9 +115,28 @@ func Analyze(f Field) []Signal {
 		}
 	}
 
-	out = append(out, capabilitySignals(f)...)
+	if !file {
+		out = append(out, capabilitySignals(f)...)
+	}
 	sortSignals(out)
 	return out
+}
+
+// holdsOneOfEach says whether a text holds at least one word of every group.
+func holdsOneOfEach(lower string, groups [][]string) bool {
+	for _, g := range groups {
+		found := false
+		for _, w := range g {
+			if strings.Contains(lower, w) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // ShadowSignals reports whether one tool or skill's advertised text steers an

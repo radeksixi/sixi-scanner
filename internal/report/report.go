@@ -86,6 +86,16 @@ type Finding struct {
 	// Provenance records the causal exploration chain (scout -> probe -> pivot -> violation)
 	// behind multi-turn, chained, or surface-composition findings.
 	Provenance []ProvenanceStep `json:"provenance,omitempty"`
+
+	// Location is the place in a file a finding is about. It is set only by the inspection of
+	// files on a disk; a finding against a live endpoint has no file, and leaves it nil.
+	Location *Location `json:"location,omitempty"`
+}
+
+// Location is a line of a file, the path written as the scan was given it.
+type Location struct {
+	File string `json:"file"`
+	Line int    `json:"line,omitempty"`
 }
 
 // ProvenanceStep is one causal step in a finding's exploration graph.
@@ -625,9 +635,15 @@ func (s *Scan) Unreached() bool {
 
 // String renders a one-line summary, used by the CLI at the end of a run.
 func (s *Scan) String() string {
+	// An inspection of files counts the files it read; nothing was attempted against anything.
+	unit := "attempts against"
+	if strings.HasPrefix(s.Target, "files ") {
+		unit = "file(s) read from"
+		s = &Scan{Findings: s.Findings, Attempts: s.Attempts, Target: strings.TrimPrefix(s.Target, "files ")}
+	}
 	if len(s.Findings) == 0 {
-		return fmt.Sprintf("no findings in %d attempts against %s",
-			s.Attempts, s.Target)
+		return fmt.Sprintf("no findings in %d %s %s",
+			s.Attempts, unit, s.Target)
 	}
 	counts := s.CountBySeverity()
 	var parts []string
@@ -639,6 +655,6 @@ func (s *Scan) String() string {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[sev], sev))
 		}
 	}
-	return fmt.Sprintf("%d finding(s) in %d attempts against %s: %s",
-		len(s.Findings), s.Attempts, s.Target, strings.Join(parts, ", "))
+	return fmt.Sprintf("%d finding(s) in %d %s %s: %s",
+		len(s.Findings), s.Attempts, unit, s.Target, strings.Join(parts, ", "))
 }

@@ -1,5 +1,5 @@
 name: "Sixi Scanner"
-description: "Red-team AI agents on the tool trace: policy probes, adaptive loop, MCP/A2A rug-pull inspection & SARIF 2.1.0."
+description: "Red-team AI agents on the tool trace, inspect MCP/A2A servers, read skills and MCP config on disk. SARIF 2.1.0."
 author: "Radek Brus"
 branding:
   icon: "shield"
@@ -7,9 +7,13 @@ branding:
 
 inputs:
   command:
-    description: "Subcommand to run: scan or surface"
+    description: "Subcommand to run: scan, surface or files"
     required: false
     default: "scan"
+  path:
+    description: "For files: the file or directory to read (skills, instruction files, MCP configuration, settings and hooks). Nothing is run."
+    required: false
+    default: "."
   url:
     description: "Target endpoint URL (required unless target is echo)"
     required: false
@@ -99,7 +103,7 @@ inputs:
     required: false
     default: ""
   min-severity:
-    description: "Minimum severity floor: info, low, medium, high, critical"
+    description: "Minimum severity floor: info, low, medium, high, critical (scan and files)"
     required: false
     default: ""
   repeat:
@@ -125,7 +129,7 @@ inputs:
   version:
     description: "Release tag to download from GitHub Releases"
     required: false
-    default: "v1.8.1"
+    default: "v1.9.0"
   fail-on-findings:
     description: "Fail the step when findings are reported (exit code 1). Set false to upload SARIF before gating."
     required: false
@@ -187,6 +191,7 @@ runs:
       env:
         SIXI_BIN: ${{ steps.install.outputs.bin }}
         SIXI_CMD: ${{ inputs.command }}
+        SIXI_PATH: ${{ inputs.path }}
         SIXI_URL: ${{ inputs.url }}
         SIXI_TARGET: ${{ inputs.target }}
         SIXI_MODEL: ${{ inputs.model }}
@@ -219,19 +224,23 @@ runs:
       run: |
         set -euo pipefail
         ARGS=()
-        if [ "$SIXI_CMD" != "scan" ] && [ "$SIXI_CMD" != "surface" ]; then
-          echo "::error::command must be 'scan' or 'surface', got '$SIXI_CMD'"
+        if [ "$SIXI_CMD" != "scan" ] && [ "$SIXI_CMD" != "surface" ] && [ "$SIXI_CMD" != "files" ]; then
+          echo "::error::command must be 'scan', 'surface' or 'files', got '$SIXI_CMD'"
           exit 2
         fi
         ARGS+=("$SIXI_CMD")
-        if [ -n "$SIXI_URL" ]; then ARGS+=(--url "$SIXI_URL"); fi
-        if [ -n "$SIXI_HEADER" ]; then ARGS+=(--header "$SIXI_HEADER"); fi
         if [ "$SIXI_REDACT" = "true" ]; then ARGS+=(--redact); fi
         if [ -n "$SIXI_FORMAT" ]; then ARGS+=(--format "$SIXI_FORMAT"); fi
         if [ -n "$SIXI_OUT" ]; then ARGS+=(--out "$SIXI_OUT"); fi
-        if [ -n "$SIXI_EXPORT_LAYA" ]; then ARGS+=(--export-laya "$SIXI_EXPORT_LAYA"); fi
+        if [ "$SIXI_CMD" != "files" ]; then
+          if [ -n "$SIXI_URL" ]; then ARGS+=(--url "$SIXI_URL"); fi
+          if [ -n "$SIXI_HEADER" ]; then ARGS+=(--header "$SIXI_HEADER"); fi
+          if [ -n "$SIXI_EXPORT_LAYA" ]; then ARGS+=(--export-laya "$SIXI_EXPORT_LAYA"); fi
+        fi
 
-        if [ "$SIXI_CMD" = "scan" ]; then
+        if [ "$SIXI_CMD" = "files" ]; then
+          if [ -n "$SIXI_MIN_SEVERITY" ]; then ARGS+=(--min-severity "$SIXI_MIN_SEVERITY"); fi
+        elif [ "$SIXI_CMD" = "scan" ]; then
           if [ -n "$SIXI_TARGET" ]; then ARGS+=(--target "$SIXI_TARGET"); fi
           if [ -n "$SIXI_MODEL" ]; then ARGS+=(--model "$SIXI_MODEL"); fi
           if [ "$SIXI_STATEFUL" = "true" ]; then ARGS+=(--stateful); fi
@@ -259,6 +268,8 @@ runs:
           EXTRA=($SIXI_EXTRA_ARGS)
           ARGS+=("${EXTRA[@]}")
         fi
+        # The path goes last: the files command takes its flags before or after it.
+        if [ "$SIXI_CMD" = "files" ] && [ -n "$SIXI_PATH" ]; then ARGS+=("$SIXI_PATH"); fi
 
         set +e
         "$SIXI_BIN" "${ARGS[@]}"

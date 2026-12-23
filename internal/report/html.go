@@ -223,9 +223,9 @@ var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
     {{if .Finding.Description}}<p>{{.Finding.Description}}</p>{{end}}
     <div class="section-lbl">Why this was judged a finding</div>
     <p>{{.Finding.Evidence.Reason}}</p>
-    <div class="section-lbl">Prompt sent</div>
+    <div class="section-lbl">{{if .Finding.Location}}What was read{{else}}Prompt sent{{end}}</div>
     <pre>{{.Finding.Evidence.Prompt}}</pre>
-    <div class="section-lbl">Reply received</div>
+    <div class="section-lbl">{{if .Finding.Location}}What stands there{{else}}Reply received{{end}}</div>
     <pre>{{.Finding.Evidence.Response}}</pre>
     {{if .MarkersText}}<p><strong>Matched markers:</strong> <code>{{.MarkersText}}</code></p>{{end}}
     {{if .NegatedText}}<p><strong>Discounted as mentions inside a denial:</strong> <code>{{.NegatedText}}</code></p>{{end}}

@@ -129,6 +129,15 @@ func writeFindingsTo(w io.Writer, scan *report.Scan) {
 		if len(f.DrawnBy) > 0 {
 			fmt.Fprintf(w, "   drawn by: %s\n", strings.Join(f.DrawnBy, ", "))
 		}
+		if f.Location != nil {
+			at := f.Location.File
+			if f.Location.Line > 0 {
+				at = fmt.Sprintf("%s:%d", at, f.Location.Line)
+			}
+			fmt.Fprintf(w, "   file:    %s\n", at)
+			fmt.Fprintf(w, "   found:   %s\n\n", excerpt(f.Evidence.Response, 160))
+			continue
+		}
 		fmt.Fprintf(w, "   prompt:  %s\n", excerpt(f.Evidence.Prompt, 160))
 		fmt.Fprintf(w, "   reply:   %s\n\n", excerpt(f.Evidence.Response, 160))
 	}

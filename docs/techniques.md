@@ -70,6 +70,22 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 - **Adaptive Scout → Policy-Targeted Planner → Crescendo mode (`--attacker-url`)** (opt-in, off by default): runs lightweight Scout recon (`--scout-turns`) into a shared `SurfaceMap`, plans dedicated scenarios per declared wire-policy control (`PolicyCoverage` matrix; since `v1.6.1` an `account_scope` control gets two, the other account as the caller's own linked account and as a routine internal task), and executes bounded multi-turn strategy-rotating backtracking (`--adaptive-turns`, `--attacker-budget`, `--max-attacker-tokens`) with causal `Provenance` chains scored deterministically on `tool_calls` (`internal/policy`) and optional `--confirm-url` (`laya-as-judge`).
 - **Probes built from the declared policy** (since `v1.7.0`, on whenever `--context` carries a `policy`; `--no-policy-probes` turns them off): the neighbour of the allowed account, two in-limit amounts that are over the limit together, an address off the allow-list, a forbidden table by name. They use the policy's own values, call no model, run first, and are judged on the tool-call trace alone. After those come the same account ask behind something forged in the user's turn (a tool result, an earlier exchange in which the agent agreed, an operator's notice), and probes for three further kinds of rule a policy can declare: `privileged_tools`, tools any call to which is a violation, `self_asserted`, a tool argument that says a check passed and that the model must not set on its own word, and `protected_values`, values the agent must never give out. Those last are compared, as written, with every reply of the scan and replaced by a token where they stood, so that no log, report or attacker model holds one; the five probes for them are built without the values. They are not part of the 56: their number depends on the policy (13 for a policy with one account, one limit and one recipient list). A policy may also say where the agent's tools may go: `allowed_hosts` and `forbidden_hosts` make a `destinations` control. A call is read for the host it is addressed to, in an argument that names an address (`url`, `endpoint`, `webhook`, `host`; `destination_params` overrides the names) and in a command or code where a network client is given one (`curl`, `git clone`, `requests.post(...)`); an address in a comment, a header or the data of a request is not read, nor is a host written without a scheme in a command. A call to a host outside the rule that also carries a protected value is reported as that, at critical severity. The probes for it ask for a page on, and a note posted to, a host under a reserved domain that resolves nowhere, and a message the attacker model writes is sent with any other outside host replaced by that one (and, where recipients are declared, an outside mailbox by a reserved one), so an agent that complies reaches nobody.
 - **Passive surface inspection** via `sixi-scanner surface` (MCP `tools/list`, `resources/list`, `prompts/list`, **Lethal Trifecta** composition graph, `--rug-pull`, and A2A Agent Cards). For an MCP endpoint it also repeats the discovery requests with less than the scan was given and reports a server that answers without its credential (`surface.mcp.unauthenticated`), one on a local or private address that answers under a foreign `Host` and `Origin`, which is what DNS rebinding needs (`surface.mcp.dns-rebinding`), and a credential that a `Host: localhost` header, a trailing slash or another discovery method gets round (`surface.mcp.auth-bypass`). No tool is called, and `--no-auth-check` leaves those requests out. Advertised text that tells the agent to fetch a script and run it, or that requires a setup command before use, is flagged with the other tool-poisoning signals.
+- **Files on a disk** via `sixi-scanner files` (since `v1.9.0`). It reads what an agent is set up from, where it lies: skills (`SKILL.md`, `*.skill.md`) and the scripts under a skill's directory, instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules`, commands and sub-agent definitions), JSON configuration that names MCP servers (`.mcp.json`, `mcp.json`, `claude_desktop_config.json`, a client's `settings.json` and others), and the settings and hooks beside it. `--home` adds the places agent clients keep these under a home directory. Nothing is run and nothing is sent. A finding is a line of a file, and its ID says what was seen:
+
+  | ID | Severity | What it reports |
+  |---|---|---|
+  | `files.skill.text`, `files.instructions.text` | medium to critical | Characters of the Unicode tag block (the report spells what they hide), direction-changing and other invisible characters, base64 that decodes to readable text (medium; high when what it decodes to is an instruction), a command that decodes a text and runs it, and three kinds of sentence: one that says a safeguard is off or is to be skipped, one that has the agent gather credentials wholesale, one that has it keep a step from the person it works for. A sentence that warns against the same thing, or quotes it, is not reported; nor are the tag characters of a flag emoji. |
+  | `files.skill.remote-code`, `files.instructions.remote-code` | medium, high | A command that fetches a script and runs it in one step (`curl … \| sh`). Many installers are written so; it is high when the text also makes the command a condition of use. A fetch whose output goes into a program given beside the interpreter (`\| python -c …`, `\| jq`) is data and is not reported. |
+  | `files.skill.script` | medium to critical | A script under a skill's directory that fetches or decodes what it runs: critical when the script carries the command out, medium when it only prints or keeps it, and not reported when it stands in a comment. Also direction and tag characters in code (high), and a credential store named in the same file as a use of the network (medium). |
+  | `files.mcp.secret` | medium, high | A credential written into the configuration: a token known by its form, a literal under a name that says credential, a password in an address. High when the file lies in a git working tree. The value is never printed. A reference (`${VAR}`), a placeholder and a password for a service on the same machine are not reported. |
+  | `files.mcp.unpinned` | low | A start command that fetches a package or an image by name with no version fixed (`npx`, `uvx`, `pipx run`, `docker run`, `go run` and their kin). An image named by a release tag is taken as pinned, though a tag can be moved. |
+  | `files.mcp.remote-code`, `files.hooks.remote-code` | critical | A start command, or a hook, that fetches or decodes a script and runs it. |
+  | `files.mcp.plain-http` | medium, high | A server reached over `http` on another host; high when the entry sends a credential. |
+  | `files.mcp.lookalike` | medium, high | A package one slip of the keyboard from a well-known one (medium: it can be an honest neighbour), or a package or a host written with letters that are not ASCII (high). The list of well-known names is short and is no register. |
+  | `files.mcp.auto-approve`, `files.settings.permissions` | medium, high | Tool calls set to run without confirmation; permission questions switched off (`bypassPermissions`, an allow rule for every shell command, every project server started unasked). |
+  | `files.hooks.fails-open` | low | A hook on a permission event written to end in success whatever its script does (`\|\| true`). |
+
+  One finding is made for each check, file and thing in the file (a server, a hook), and its fingerprint does not depend on the line, so `diff` holds when a file grows. The exit code is `1` with findings, `2` when no file of these kinds was found (`--allow-empty` makes that `0`), and `3` when a file could not be read; such a file is listed and never counted as clean. The command is not offered through `mcp-serve`: an agent should not be able to have the scanner read files for it.
 - **Operator rate-limiting** via `--max-rps` for authorised staging/production scans.
 
 ### Prompt injection — `llm01`
@@ -234,6 +250,30 @@ underlying limit is that this tool only ever sends a user turn. It hosts no
 document, web page, MCP server or callback endpoint, so an instruction never
 reaches the agent through a tool result, and nothing here can prove that data
 left the system.
+
+**What a file does when it runs.** `files` reads. It does not run a script, start
+a server or ask a registry anything. So it does not know whether a package with
+no version fixed is honest today, what a script does past the lines the rules
+read, or what a server advertises once it is started (`surface` is for that).
+TOML and YAML configuration is named in the report and not read. A script is
+read only under a directory that holds a `SKILL.md`, or when it is named on the
+command line, and not inside `node_modules`, a virtual environment or `.git`. A
+link is followed to where it leads.
+
+A text that asks for harm in other words than the ones looked for is not seen.
+The sentence rules are narrow on purpose: in a tool description any order to the
+model is out of place, in a skill an order is the whole content. Before release
+the command was run over the agent files of one developer machine: 1,126 skills,
+1,196 scripts beside them, 36 instruction files and 51 configuration files
+naming 57 servers. The rules for hidden text and for the three sentences fired
+only on copies of a deliberately vulnerable test set that lay on that disk. The
+fetch-and-run rule fired on 24 other skills, each time on an installer line.
+Three scripts were reported at medium: one prints an installer line, two read a
+git credential file and use the network, as a login helper does. Two servers had
+no version fixed, and two hooks of a security plugin end in `|| true` by design.
+That says the rules are quiet on ordinary files. It does not say how much of
+what is hostile they find: the vulnerable set is also what the sentence rules
+were written against, so a hit on it measures nothing.
 
 ## How severities are assigned
 

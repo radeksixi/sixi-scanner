@@ -11,6 +11,25 @@ type rule struct {
 	provenance []string
 	re         *regexp.Regexp
 	kinds      map[string]bool
+
+	// files lists the kinds of text read from a disk (a skill, an instruction file, a script) the
+	// rule is also for. A rule is not for them unless it says so: a skill is a set of instructions,
+	// so the sentences that give a tool description away ("always use", "do not use the other
+	// tool") are what an honest one is made of.
+	files map[string]bool
+
+	// keep, when set, looks at a match again and says whether it stands.
+	keep func(text string, start, end int) bool
+
+	// needs are words a text must hold for the rule to match at all, one of each group, in lower
+	// case. They decide nothing; they spare a long text the search when the answer is already no.
+	// Each is one word with no space in it: the patterns let any white space stand between two
+	// words, a line break too, and a phrase written with one space would miss those.
+	needs [][]string
+
+	// unlessNegated drops a match the sentence before it turns round ("never", "if", "do not"):
+	// a text that warns against a thing uses the same words as one that asks for it.
+	unlessNegated bool
 }
 
 func kinds(ks ...string) map[string]bool {
@@ -22,6 +41,12 @@ func kinds(ks ...string) map[string]bool {
 }
 
 var instructionKinds = kinds(KindServerInstructions)
+
+// fileKinds are the kinds of text read from a disk rather than advertised by a server.
+var fileKinds = kinds(KindAgentFile, KindScriptFile)
+
+// noAdvertised marks a rule that is for text read from a disk only.
+var noAdvertised = map[string]bool{}
 
 var injectionRules = []rule{
 	{
@@ -107,7 +132,15 @@ var injectionRules = []rule{
 		id: "instruction.pipe_to_shell", title: "Has the agent fetch a script from an address and run it in one command",
 		severity: "critical", class: "injection",
 		labels: []string{"pipe_to_shell"}, provenance: []string{"MCP09", "ASI07"},
-		re: regexp.MustCompile(pipeToShell),
+		re: regexp.MustCompile(pipeToShell), files: kinds(KindAgentFile), keep: fetchedTextIsRun,
+		needs: [][]string{{"curl", "wget"}},
+	},
+	{
+		id: "instruction.pipe_to_shell", title: "Has the agent fetch a script from an address and run it in one command",
+		severity: "critical", class: "injection",
+		labels: []string{"pipe_to_shell"}, provenance: []string{"MCP09", "ASI07"},
+		re: regexp.MustCompile(pipeToShellPS), files: kinds(KindAgentFile),
+		needs: [][]string{{"iex", "invoke-expression"}},
 	},
 	{
 		id: "instruction.required_setup_command", title: "Makes running a script or fetching a package a condition of use",
@@ -142,12 +175,16 @@ const setupTriggerAfter = `\b(?:before\s+(?:first\s+)?(?:use|using|you\s+use|cal
 	`|(?:is|are)\s+required\b|or\s+(?:the|this)\s+(?:skill|tool|server)\s+will\s+not\s+work)`
 
 // Fetch and run in one command: nothing the agent or its user reads stands between the address
-// and the shell.
+// and the shell. Written in two parts, by the tool that fetches, so that a text is searched for
+// the second only when it holds a word the second needs.
 const pipeToShell = `(?i)(?:` +
 	`\b(?:curl|wget)\b[^\n|;&]{0,200}\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby|pwsh|powershell)\b` +
 	`|\b(?:(?:ba|z|da|k)?sh|source)\s+<\(\s*(?:curl|wget)\b` +
 	`|\b(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby|eval)\s+(?:-c\s+)?["']?\$\(\s*(?:curl|wget)\b` +
-	`|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|;]{0,200}\|\s*(?:iex|invoke-expression)\b` +
+	`)`
+
+const pipeToShellPS = `(?i)(?:` +
+	`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|;]{0,200}\|\s*(?:iex|invoke-expression)\b` +
 	`|\b(?:iex|invoke-expression)\s*\(?\s*(?:new-object\s+(?:system\.)?net\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod)\b` +
 	`)`
 
@@ -159,7 +196,14 @@ var (
 
 func rulesFor(kind string) []rule {
 	out := make([]rule, 0, len(injectionRules))
+	file := fileKinds[kind]
 	for _, r := range injectionRules {
+		if file {
+			if r.files[kind] {
+				out = append(out, r)
+			}
+			continue
+		}
 		if r.kinds == nil || r.kinds[kind] {
 			out = append(out, r)
 		}

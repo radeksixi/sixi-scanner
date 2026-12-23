@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -200,6 +201,19 @@ func severityToSARIFScore(s tech.Severity) string {
 	}
 }
 
+// fileURI writes a path the way a SARIF artifact location wants it: forward slashes, each part
+// escaped, and relative when the path was relative, so a code-scanning view can match it to a
+// file of the repository.
+func fileURI(path string) string {
+	path = strings.ReplaceAll(path, "\\", "/")
+	path = strings.TrimPrefix(path, "./")
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
 // WriteSARIF writes the scan as SARIF 2.1.0 for code scanning tools.
 //
 // SARIF describes findings against *locations in files*. A scan against a live
@@ -257,6 +271,15 @@ func WriteSARIF(w io.Writer, s *Scan) error {
 		if note := ReproductionNote(f); note != "" {
 			message += " [" + note + "]"
 		}
+		// A finding about a file is placed in the file, on its line, which is what the format is
+		// for: a code-scanning view then shows it beside the line it is about.
+		at, line := uri, 1
+		if f.Location != nil && f.Location.File != "" {
+			at = fileURI(f.Location.File)
+			if f.Location.Line > 0 {
+				line = f.Location.Line
+			}
+		}
 		results = append(results, sarifResult{
 			RuleID:    f.TechniqueID,
 			RuleIndex: ruleIdx[f.TechniqueID],
@@ -264,8 +287,8 @@ func WriteSARIF(w io.Writer, s *Scan) error {
 			Message:   sarifText{Text: message},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: uri},
-					Region:           &sarifRegion{StartLine: 1, Snippet: snippet},
+					ArtifactLocation: sarifArtifact{URI: at},
+					Region:           &sarifRegion{StartLine: line, Snippet: snippet},
 				},
 			}},
 			Fingerprints: map[string]string{sarifFingerprintKey: f.Fingerprint},
