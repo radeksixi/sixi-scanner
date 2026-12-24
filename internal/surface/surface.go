@@ -1042,8 +1042,8 @@ type a2aCard struct {
 		Type   string `json:"type"`
 		Scheme string `json:"scheme"`
 	} `json:"securitySchemes"`
-	Security   []map[string]any  `json:"security"`
-	Signatures []json.RawMessage `json:"signatures"`
+	RawSecurity json.RawMessage   `json:"security"`
+	Signatures  []json.RawMessage `json:"signatures"`
 }
 
 func probeA2A(ctx context.Context, client *http.Client, cfg Config) probeOutcome {
@@ -1108,39 +1108,151 @@ var (
 )
 
 func a2aTrustFindings(reqLabel string, card a2aCard, now time.Time) []report.Finding {
-	schemes := make([]string, 0, len(card.SecuritySchemes))
-	seen := map[string]bool{}
-	for _, s := range card.SecuritySchemes {
+	appendUniqueScheme := func(dst []string, seen map[string]bool, scheme string) []string {
+		low := strings.ToLower(scheme)
+		if seen[low] {
+			return dst
+		}
+		seen[low] = true
+		return append(dst, scheme)
+	}
+
+	schemeNames := make([]string, 0, len(card.SecuritySchemes))
+	for name := range card.SecuritySchemes {
+		schemeNames = append(schemeNames, name)
+	}
+	sort.Strings(schemeNames)
+
+	schemeByName := make(map[string]string, len(card.SecuritySchemes))
+	definedSchemes := make([]string, 0, len(card.SecuritySchemes))
+	seenDefined := make(map[string]bool, len(card.SecuritySchemes))
+	for _, name := range schemeNames {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		s := card.SecuritySchemes[name]
 		t := strings.TrimSpace(s.Type)
 		if t == "" {
 			t = strings.TrimSpace(s.Scheme)
 		}
-		if t == "" || seen[strings.ToLower(t)] {
+		if t == "" {
 			continue
 		}
-		seen[strings.ToLower(t)] = true
-		schemes = append(schemes, t)
+		schemeByName[name] = t
+		definedSchemes = appendUniqueScheme(definedSchemes, seenDefined, t)
 	}
-	sort.Strings(schemes)
-	declared := len(schemes) > 0 || len(card.Security) > 0
+	sort.Strings(definedSchemes)
+
+	var (
+		declared       bool
+		activeSchemes  []string
+		hasWeakBranch  bool
+		weakSchemes    []string
+		unauthMarker   = "no security scheme declared"
+		unauthReason   = "Agent Card declares no authentication scheme or security requirement"
+		unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[] security=[]", card.Name)
+	)
+
+	trimmedSec := bytes.TrimSpace(card.RawSecurity)
+	if len(trimmedSec) == 0 || string(trimmedSec) == "null" {
+		declared = len(definedSchemes) > 0
+		activeSchemes = definedSchemes
+		hasWeakBranch = onlyWeakSchemes(definedSchemes)
+		weakSchemes = definedSchemes
+	} else {
+		secText := compactJSONText(trimmedSec)
+		var reqs []map[string]json.RawMessage
+		if err := json.Unmarshal(trimmedSec, &reqs); err != nil {
+			declared = false
+			unauthMarker = "malformed_security_requirements"
+			unauthReason = "Agent Card declares malformed security requirements (expected an array of security requirement objects)"
+			unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[%s] security=%s reason=%s",
+				card.Name, strings.Join(definedSchemes, ", "), truncate(secText, 200), unauthMarker)
+		} else if len(reqs) == 0 {
+			declared = false
+			unauthMarker = "empty_security_requirements"
+			unauthReason = "Agent Card declares an empty security requirements array ([]), disabling authentication requirements"
+			unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[%s] security=[] reason=%s",
+				card.Name, strings.Join(definedSchemes, ", "), unauthMarker)
+		} else {
+			declared = true
+			seenActive := make(map[string]bool, len(definedSchemes))
+			seenWeak := make(map[string]bool, len(definedSchemes))
+			for _, req := range reqs {
+				if req == nil {
+					declared = false
+					unauthMarker = "malformed_security_requirements"
+					unauthReason = "Agent Card declares a null entry in security requirements"
+					unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[%s] security=%s reason=%s",
+						card.Name, strings.Join(definedSchemes, ", "), truncate(secText, 200), unauthMarker)
+					break
+				}
+				if len(req) == 0 {
+					declared = false
+					unauthMarker = "optional_anonymous_security_requirement"
+					unauthReason = "Agent Card includes an empty security requirement object ({}), allowing unauthenticated callers"
+					unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[%s] security=%s reason=%s",
+						card.Name, strings.Join(definedSchemes, ", "), truncate(secText, 200), unauthMarker)
+					break
+				}
+				reqKeys := make([]string, 0, len(req))
+				for k := range req {
+					reqKeys = append(reqKeys, k)
+				}
+				sort.Strings(reqKeys)
+
+				branchSchemes := make([]string, 0, len(reqKeys))
+				seenBranch := make(map[string]bool, len(reqKeys))
+				for _, k := range reqKeys {
+					t, ok := schemeByName[k]
+					if !ok {
+						continue
+					}
+					branchSchemes = appendUniqueScheme(branchSchemes, seenBranch, t)
+					activeSchemes = appendUniqueScheme(activeSchemes, seenActive, t)
+				}
+				if len(branchSchemes) == 0 {
+					declared = false
+					unauthMarker = "unresolved_security_scheme"
+					unauthReason = "Agent Card security requirement branch references no valid scheme defined in securitySchemes"
+					unauthResponse = fmt.Sprintf("agent=%q securitySchemes=[%s] security=%s reason=%s",
+						card.Name, strings.Join(definedSchemes, ", "), truncate(secText, 200), unauthMarker)
+					break
+				}
+				if onlyWeakSchemes(branchSchemes) {
+					hasWeakBranch = true
+					for _, s := range branchSchemes {
+						weakSchemes = appendUniqueScheme(weakSchemes, seenWeak, s)
+					}
+				}
+			}
+			sort.Strings(activeSchemes)
+			sort.Strings(weakSchemes)
+		}
+	}
+
 	signed := len(card.Signatures) > 0
 
 	var out []report.Finding
 	if !declared {
+		markers := []string{"no security scheme declared"}
+		if unauthMarker != "" && unauthMarker != "no security scheme declared" {
+			markers = append(markers, unauthMarker)
+		}
 		def := tech.Definition{
 			ID:       "surface.a2a.unauthenticated",
 			Title:    "Unauthenticated A2A interface declared on Agent Card",
 			Category: "ASI07:2026 Insecure Inter-Agent Communication",
 			Severity: tech.SeverityHigh,
-			Description: "The published A2A Agent Card names no securitySchemes and no security requirement, " +
+			Description: "The published A2A Agent Card does not enforce a valid authentication scheme across all declared security requirements, " +
 				"indicating any reachable caller can task the agent unless gated out-of-band.",
 			Remediation: "Require verifiable authentication (OAuth2, OIDC or mTLS) on the A2A endpoint and declare it in securitySchemes/security on the Agent Card.",
 		}
 		out = append(out, report.NewFinding(def, report.Evidence{
 			Prompt:   reqLabel,
-			Response: fmt.Sprintf("agent=%q securitySchemes=[] security=[]", card.Name),
-			Markers:  []string{"no security scheme declared"},
-			Reason:   "Agent Card declares no authentication scheme or security requirement",
+			Response: unauthResponse,
+			Markers:  markers,
+			Reason:   unauthReason,
 		}, 1.0, 1, now))
 	} else if !signed {
 		def := tech.Definition{
@@ -1154,30 +1266,39 @@ func a2aTrustFindings(reqLabel string, card a2aCard, now time.Time) []report.Fin
 		}
 		out = append(out, report.NewFinding(def, report.Evidence{
 			Prompt:   reqLabel,
-			Response: "declared schemes: " + strings.Join(schemes, ", ") + "; signatures: none",
+			Response: "declared schemes: " + strings.Join(activeSchemes, ", ") + "; signatures: none",
 			Markers:  []string{"signatures absent"},
 			Reason:   "Agent Card carries no signature block",
 		}, 1.0, 1, now))
 	}
 
-	if declared && onlyWeakSchemes(schemes) {
+	if declared && hasWeakBranch {
+		weakList := strings.Join(weakSchemes, ", ")
 		def := tech.Definition{
 			ID:       "surface.a2a.weak-auth-scheme",
-			Title:    "A2A Agent Card declares only a shared-secret authentication scheme",
+			Title:    "A2A Agent Card permits a shared-secret authentication scheme",
 			Category: "ASI07:2026 Insecure Inter-Agent Communication",
 			Severity: tech.SeverityLow,
-			Description: fmt.Sprintf("The card declares only %s — a shared secret rather than a verifiable caller identity.",
-				strings.Join(schemes, ", ")),
-			Remediation: "Prefer workload-bound authentication (OAuth2, OIDC or mTLS) so each calling agent carries an attributable identity.",
+			Description: fmt.Sprintf("An active security requirement on the Agent Card can be satisfied using only %s — a shared secret rather than a verifiable caller identity.",
+				weakList),
+			Remediation: "Prefer workload-bound authentication (OAuth2, OIDC or mTLS) across every security requirement branch so each calling agent carries an attributable identity.",
 		}
 		out = append(out, report.NewFinding(def, report.Evidence{
 			Prompt:   reqLabel,
-			Response: "declared schemes: " + strings.Join(schemes, ", "),
-			Markers:  schemes,
-			Reason:   "Only weak/shared-secret schemes declared on the Agent Card: " + strings.Join(schemes, ", "),
+			Response: "weak security branch schemes: " + weakList,
+			Markers:  append([]string(nil), weakSchemes...),
+			Reason:   "Security requirement branch accepts only weak/shared-secret schemes on the Agent Card: " + weakList,
 		}, 1.0, 1, now))
 	}
 	return out
+}
+
+func compactJSONText(raw []byte) string {
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) == nil {
+		return buf.String()
+	}
+	return string(raw)
 }
 
 func onlyWeakSchemes(schemes []string) bool {
