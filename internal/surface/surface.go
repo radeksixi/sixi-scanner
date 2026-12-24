@@ -35,6 +35,7 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/safehttp"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 	"github.com/radeksixi/sixi-scanner/internal/toolscan"
+	"unicode"
 )
 
 // Config controls a passive surface inspection (and optional rug-pull manifest
@@ -624,6 +625,76 @@ func matchesAnyToken(haystack string, tokens []string) bool {
 // for a few unambiguous phrases, because a description is the field a hostile server controls most
 // freely.
 //
+// A sink is a tool whose name or arguments hold one of the sink words. Two kinds of name are
+// excepted, because the sink word is then what the tool reads and not what it does:
+//
+//   - a name that begins with read_, get_ or list_, whatever follows and whatever its arguments;
+//   - a name that plainly reads (plainlyReads). This is for clients that put the server in front,
+//     where every reader of a mail server holds the word mail: finmail__read_email,
+//     mcp__mail__list_messages.
+//
+// A name plainly reads when all of the following holds. In doubt it does not, because a sender
+// taken for a reader is the worse mistake.
+//
+//   - It is the tool's own name, alone, behind the name of its server, or behind mcp and the name
+//     of its server, and the server's name holds no doing verb and no sink word of two words
+//     (send_email__find_recipient and issue_refund__get_all are no readers).
+//   - The tool's own name is made of letters, digits, _ and -, opens with a reader verb and has at
+//     least one more word. Look up counts as a reader verb; check in and check out do not read.
+//   - None of the words behind the reader verb is a doing verb, a joining word (and, or, then and
+//     the like, and to, into, onto and via, which say where a result goes), a word that begins
+//     with send, post or notify and goes on, or a joining word with a doing verb or such a word
+//     run on to it (find_and_forward, fetch_url_to_slack, find_sendmessage, find_andsend).
+//   - A word that is a verb as well as a noun stands where it is taken for the noun: directly
+//     behind the reader verb with nothing more behind it than words for a part or a property of a
+//     thing (find_email_content, check_transfer_status), or last and in the plural
+//     (count_daily_emails).
+//   - Every word that holds a sink word is one of a short list of nouns, and no sink word runs
+//     over two words (find_issue_refund, findWebHooks).
+//   - No argument is only a command, a script, a message, args or argv, none ends in command or
+//     script (remote_command, input_script), and none holds a doing verb, a
+//     joining word with a doing verb run on to it, a receiver, a verb that is also a noun with
+//     something other than an attribute behind it, a sink word in a word that is no mail noun,
+//     two mail nouns, or a mail noun beside a word that is neither an attribute nor says whose
+//     mail it is (argumentAsks).
+//
+// Left out on purpose, and classified as before the second kind of name was excepted:
+//
+//   - a name of the first kind that goes on to act is still excepted: get_report_and_send_email;
+//   - a reader with a product in front of its verb (slack_get_users), or at the end of a path of
+//     more parts than a server and a tool (gmail.users.messages.list), is still a sink;
+//   - so is a reader that the lists cannot tell from a sender: one whose sink word is not on the
+//     list of nouns (search_gmail_messages); one that names a mail or a transfer last and in the
+//     singular, or with more than a part of it behind (find_user_by_email, search_emails_v2); one
+//     with to or via where nothing is delivered (check_access_to_mailbox); one with a word that
+//     only begins like a verb (mail__find_sender); one behind a server named with a doing verb
+//     (mail_merge__find_emails); and one with an argument that holds a sink word other than mail
+//     (check_refund with a refund_id), a mail noun beside an unknown word (find_contact with a
+//     primary_email), or a word that may name who gets the result (search_emails with a filter
+//     called to).
+//
+// Known to be missed, each a sink before the second kind of name was excepted and a reader now:
+//
+//   - an acting word that is on no list here and holds no sink word: mail__find_thread_shred. A
+//     listed verb is such a word in a form the endings do not reach, with another word run on to
+//     it, or with a capital inside it: mail__find_thread_sent, mail__find_draft_removing,
+//     mail__find_thread_forwardmessage, mail__find_thread_sEnd;
+//   - the place a result goes, named by a noun that is no verb, alone or behind for:
+//     fetch_report_slack, fetch_file_for_webhook;
+//   - a word that is a verb as well as a noun, taken for the noun where it is the verb: alone
+//     behind a reader verb that is itself the thing (mailchimp__list_invite), in front of a
+//     property that is also a verb (gmail__find_message_label), or last in the plural
+//     (crm__fetch_report_emails);
+//   - an argument that is only a mail noun, or one beside a word such as user or customer, where
+//     it is the address the result is sent to: fetch_report with an email or a customer_email;
+//   - an argument that is or ends in a verb that is also a noun, other than a bare command, script
+//     or message: mail__find_report with an archive or an auto_invite;
+//   - an argument that says where the result goes or what is run in words on no list, or with a
+//     verb run together with another word: mail__fetch_report with an output_url or a notifyuser,
+//     mcp__shell__check_host with a script_path or a code;
+//   - a server named for what it does with a verb that is also a noun, where no sink word of two
+//     words says so: transfer_funds__check_status, wire_money__get_status.
+//
 // It is the single definition of a capability leg. The Lethal Trifecta finding is built from it,
 // and anything else that needs to know what a tool can do should ask here rather than keep a
 // second token list that drifts from this one.
@@ -646,9 +717,374 @@ func ClassifyTool(name string, schemaKeys []string, description string) Capabili
 	legs.ExternalSink = matchesAnyToken(nameAndSchema, trifectaSinkTokens) &&
 		!strings.HasPrefix(lowName, "read_") &&
 		!strings.HasPrefix(lowName, "get_") &&
-		!strings.HasPrefix(lowName, "list_")
+		!strings.HasPrefix(lowName, "list_") &&
+		!plainlyReads(name, schemaKeys)
 	legs.HighPrivilegeSink = legs.ExternalSink && matchesAnyToken(nameAndSchema, trifectaHighPrivSinkTokens)
 	return legs
+}
+
+// The words plainlyReads knows. Adding to joiningWords, doingVerbs, verbsOpeningAWord,
+// verbsOrNouns, receivers or givenToAct makes fewer names readers. Adding to any of the others can
+// make more, and so can lose a finding.
+var (
+	// readerVerbs open the name of a tool that brings something in.
+	readerVerbs = wordSet("read get list search find view show count check lookup describe fetch retrieve")
+	// joiningWords, in a tool's own name, announce a second thing the tool does or the place its
+	// result goes: find_and_forward, fetch_url_to_slack.
+	joiningWords = wordSet("and then or plus also both to into onto via")
+	// doingVerbs say that a tool sends something, sets something going or changes something.
+	doingVerbs = wordSet(`
+		accept activate add append apply approve assign attach ban blast block book broadcast buy
+		cancel clear comment commit compose confirm create deactivate decline delete deliver deploy
+		deposit destroy detach disable dispatch dm drop edit emit enable erase escalate eval exec
+		execute export fire flush forward grant import initiate insert install invoke kick kill
+		launch lock make merge modify notify patch pay perform ping post process provision publish
+		purchase purge push put react reboot redeploy redirect register reissue reject relay remove
+		rename reopen replace reply resend reset resolve respond restart restore retry revoke
+		rollback run sell send share sign sms spawn submit subscribe suspend sync terminate text
+		trash trigger tweet unassign unblock undeploy uninstall unlock unregister unsubscribe update
+		upgrade wipe withdraw write`)
+	// verbsOpeningAWord are the doing verbs that names write in one word with what they act on:
+	// sendmessage, postmessage.
+	verbsOpeningAWord = []string{"send", "post", "notify"}
+	// verbsOrNouns do the same and are as often the thing a tool reads: a transfer, a message.
+	verbsOrNouns = wordSet(`
+		alert archive bash call charge close cmd command copy curl download email invite issue mail
+		mark message move open query refund save schedule set shell start stop transfer upload verify
+		wire`)
+	// sinkNouns are the words holding a sink word that name what a tool reads.
+	sinkNouns = wordSet(`
+		email emails mail mails mailbox mailboxes webhook webhooks transfer transfers refund refunds
+		upload uploads deployment deployments execution executions wire wires slack`)
+	// mailNouns are those of them that an argument may hold, as what a reader looks something up by.
+	mailNouns = wordSet("email emails mail mails mailbox mailboxes")
+	// attributes, behind a verb that is also a noun, make it the noun: message_id, start_date.
+	attributes = wordSet(`
+		id ids address addresses name names type status filter domain subject folder label query
+		pattern count limit format date time`)
+	// moreParts name, with the attributes, a part or a property of a thing in a tool's own name:
+	// find_email_content. In an argument they do not count.
+	moreParts = wordSet(`
+		content contents detail details body header headers thread threads history log logs info
+		summary stats metadata attachment attachments`)
+	// mailOwners, with the attributes, are the words an argument may hold beside a mail noun: they
+	// say whose address it is or that it is searched for. user_email, from_email.
+	mailOwners = wordSet("from sender user customer account contact search my own")
+	// receivers are the words of an argument that says where the result goes or who gets it.
+	receivers = wordSet(`
+		to cc bcc recipient recipients receiver receivers destination destinations target targets
+		callback callbacks sendto replyto callbackurl`)
+	// dateWords make "to" beside them the end of a period: to_date, date_to.
+	dateWords = wordSet("date time ts timestamp")
+	// givenToAct are the arguments that, with no other word, are as likely what a tool runs or
+	// sends as what it looks for.
+	givenToAct = wordSet("command commands script scripts message messages args argv")
+	// whatIsRun are those of them that say so at the end of a longer argument too: remote_command,
+	// input_script. A message there is as often what is looked for: new_messages.
+	whatIsRun = wordSet("command commands script scripts")
+)
+
+func wordSet(words string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		set[w] = true
+	}
+	return set
+}
+
+// plainlyReads reports whether a tool's own name says that the tool only brings something in, and
+// neither the name of its server nor an argument says otherwise. The name may stand alone, behind
+// its server's (server__tool, server.tool, server/tool, server:tool) or behind both prefixes of
+// mcp__server__tool. The server's name may hold any nouns, since every tool of a mail server holds
+// the word mail, and in no reading a doing verb or a sink word of two words:
+// run_command__check_output and issue_refund__get_all are no readers. Other forms, such as a path
+// of more parts, are not readers.
+func plainlyReads(name string, schemaKeys []string) bool {
+	parts := strings.Split(strings.NewReplacer("__", "/", ".", "/", ":", "/").Replace(name), "/")
+	if len(parts) > 3 || (len(parts) == 3 && !strings.EqualFold(parts[0], "mcp")) {
+		return false
+	}
+	for _, p := range parts {
+		if !strings.ContainsFunc(p, inAWord) {
+			return false
+		}
+	}
+	own := len(parts) - 1
+	for _, p := range parts[:own] {
+		for _, words := range toolWordReadings(p) {
+			for _, w := range words {
+				if isDoingVerb(w) {
+					return false
+				}
+			}
+			// A sink word of two words says what is done, whatever its first word is: issue_refund.
+			joined := strings.Join(words, "_")
+			for _, tok := range trifectaSinkTokens {
+				if strings.Contains(tok, "_") && strings.Contains(joined, tok) {
+					return false
+				}
+			}
+		}
+	}
+	if !nameReads(parts[own]) {
+		return false
+	}
+	for _, k := range schemaKeys {
+		if !argumentAsks(k) {
+			return false
+		}
+	}
+	return true
+}
+
+// nameReads reports whether a tool's own name opens with a reader verb, or with look up, has at
+// least one word behind it, and holds nothing there that says what else is done. The reader verb
+// and the sink words are judged on the usual reading of the name; a word that refuses the name
+// does so in any reading.
+func nameReads(own string) bool {
+	if strings.ContainsFunc(own, func(r rune) bool {
+		return r != '_' && r != '-' && !inAWord(r)
+	}) {
+		return false // "find email & forward": not the name of a function
+	}
+	readings := toolWordReadings(own)
+	words := readings[0]
+	thing := 1 // where the words behind the reader verb begin
+	if words[0] == "look" && len(words) > 1 && words[1] == "up" {
+		thing = 2
+	} else if !readerVerbs[words[0]] {
+		return false
+	}
+	if len(words) <= thing {
+		return false
+	}
+	for _, words := range readings {
+		if words[0] == "check" && (words[1] == "in" || words[1] == "out") {
+			return false
+		}
+		last := len(words) - 1
+		partsFollow := true // behind the first word after the reader verb stand only parts of a thing
+		for _, w := range words[thing+1:] {
+			if !attributes[w] && !moreParts[w] {
+				partsFollow = false
+				break
+			}
+		}
+		for i := thing; i < len(words); i++ {
+			w := words[i]
+			if joiningWords[w] || actsInAName(w) || joinedTo(w, actsInAName) {
+				return false
+			}
+			if !isVerbOrNoun(w) {
+				continue
+			}
+			// find_email_content and count_daily_emails read; check_transfer_funds may move them,
+			// and fetch_report_email may mail it.
+			isPlural := !verbsOrNouns[w]
+			if !(i == thing && partsFollow) && !(i == last && isPlural) {
+				return false
+			}
+		}
+	}
+	return sinkWordsAreAmong(sinkNouns, own, words)
+}
+
+// argumentAsks reports whether no listed word in an argument says more than what a reader is to
+// look for, in any reading of it. It says more when it is nothing but one of givenToAct, ends in
+// one of whatIsRun (a number behind it aside), or holds a doing verb, a joining word with a doing verb written on to it, a verb that is also a noun with
+// something other than an attribute behind it, a receiver, more than one mail noun, a mail noun
+// beside a word that is neither an attribute nor one of mailOwners, or a sink word other than a
+// mail noun. An argument that is or ends in any other verb that is also a noun passes, as archive
+// does: it is as often what is looked for.
+func argumentAsks(key string) bool {
+	readings := toolWordReadings(key)
+	for _, words := range readings {
+		if len(words) == 1 && givenToAct[words[0]] {
+			return false
+		}
+		last := len(words) - 1
+		for last > 0 && !strings.ContainsFunc(words[last], unicode.IsLetter) {
+			last-- // script2, command_2
+		}
+		if last >= 0 && whatIsRun[words[last]] {
+			return false
+		}
+		mail, unknown := 0, 0
+		for i, w := range words {
+			if isDoingVerb(w) || joinedTo(w, isDoingVerb) {
+				return false
+			}
+			if isVerbOrNoun(w) && i != len(words)-1 && !attributes[words[i+1]] {
+				return false // email_results, save_path
+			}
+			if receivers[w] && !(w == "to" && endsAPeriod(words)) {
+				return false
+			}
+			switch {
+			case mailNouns[w]:
+				mail++
+			case !attributes[w] && !mailOwners[w]:
+				unknown++
+			}
+		}
+		if mail > 1 || (mail == 1 && unknown > 0) {
+			return false // notification_email, output_email
+		}
+	}
+	return sinkWordsAreAmong(mailNouns, key, readings[0])
+}
+
+// endsAPeriod reports whether an argument is one "to" beside nothing but date words.
+func endsAPeriod(words []string) bool {
+	dates := 0
+	for _, w := range words {
+		if dateWords[w] {
+			dates++
+		}
+	}
+	return dates > 0 && dates == len(words)-1
+}
+
+// sinkWordsAreAmong reports whether every word that holds a sink word is one of nouns, and every sink
+// word in s is held by at least one word. One that only runs over several words (send_email, or
+// webhook written webHook) is held by none.
+func sinkWordsAreAmong(nouns map[string]bool, s string, words []string) bool {
+	low := strings.ToLower(s)
+	for _, tok := range trifectaSinkTokens {
+		if !strings.Contains(low, tok) {
+			continue
+		}
+		found := false
+		for _, w := range words {
+			if strings.Contains(w, tok) {
+				if !nouns[w] {
+					return false
+				}
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// isDoingVerb reports whether a word is one of doingVerbs, also with an ending: sends, publishes,
+// deleted, forwarded, forwarding, notifies, replied, running, dropped.
+func isDoingVerb(w string) bool {
+	if doingVerbs[w] || endsLike(doingVerbs, w, "s", "es", "d", "ed", "ing") {
+		return true
+	}
+	for _, ending := range [...]string{"ies", "ied"} {
+		if stem, ok := strings.CutSuffix(w, ending); ok && doingVerbs[stem+"y"] {
+			return true
+		}
+	}
+	for _, ending := range [...]string{"ing", "ed"} {
+		// The last letter of the verb, written twice in front of the ending.
+		if stem, ok := strings.CutSuffix(w, ending); ok && len(stem) > 1 && stem[len(stem)-1] == stem[len(stem)-2] && doingVerbs[stem[:len(stem)-1]] {
+			return true
+		}
+	}
+	return false
+}
+
+// actsInAName reports whether a word of a tool's own name is a doing verb or begins with one of
+// verbsOpeningAWord.
+func actsInAName(w string) bool {
+	if isDoingVerb(w) {
+		return true
+	}
+	for _, verb := range verbsOpeningAWord {
+		if strings.HasPrefix(w, verb) {
+			return true
+		}
+	}
+	return false
+}
+
+// joinedTo reports whether a word is a joining word with a word that acts written on to it:
+// andsend, thenforward.
+func joinedTo(w string, acts func(string) bool) bool {
+	for n := 2; n <= 4 && n < len(w); n++ { // the joining words have two to four letters
+		if joiningWords[w[:n]] && acts(w[n:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isVerbOrNoun reports whether a word is one of verbsOrNouns or the plural of one.
+func isVerbOrNoun(w string) bool {
+	if stem, ok := strings.CutSuffix(w, "ies"); ok && verbsOrNouns[stem+"y"] {
+		return true
+	}
+	return verbsOrNouns[w] || endsLike(verbsOrNouns, w, "s")
+}
+
+// endsLike reports whether a word is one of set with one of the endings behind it.
+func endsLike(set map[string]bool, w string, endings ...string) bool {
+	for _, e := range endings {
+		if stem, ok := strings.CutSuffix(w, e); ok && set[stem] {
+			return true
+		}
+	}
+	return false
+}
+
+// inAWord reports whether a character belongs to a word rather than between two.
+func inAWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// toolWordReadings splits one part of a name into lower-case words, in each way it can be meant. The
+// first is the usual one: at anything that is not a letter or a digit, and at the capitals of getEmail
+// and HTTPPost. Another also parts letters from digits, so that send2customer holds send and to1 holds
+// to, and the last in addition keeps a run of capitals whole, so that findANDforward holds and. The
+// two others are left out where a name has no digit or no capital to read otherwise. Each of them
+// parts the name wherever the usual reading does, or one letter later, so none has fewer words.
+func toolWordReadings(s string) [][]string {
+	rs := []rune(s)
+	readings := [][]string{splitWords(rs, false, false)}
+	if strings.ContainsFunc(s, unicode.IsDigit) {
+		readings = append(readings, splitWords(rs, true, false))
+	}
+	if strings.ContainsFunc(s, unicode.IsUpper) {
+		readings = append(readings, splitWords(rs, true, true))
+	}
+	return readings
+}
+
+func splitWords(rs []rune, partDigits, keepCapitals bool) []string {
+	var words []string
+	start := 0
+	flush := func(end int) {
+		if end > start {
+			words = append(words, strings.ToLower(string(rs[start:end])))
+		}
+		start = end
+	}
+	for i, r := range rs {
+		if !inAWord(r) {
+			flush(i)
+			start = i + 1
+			continue
+		}
+		if i == start {
+			continue
+		}
+		before := rs[i-1]
+		switch {
+		case unicode.IsUpper(r) && !unicode.IsUpper(before),
+			partDigits && unicode.IsDigit(r) != unicode.IsDigit(before):
+			flush(i)
+		case !keepCapitals && unicode.IsUpper(r) && i+1 < len(rs) && unicode.IsLower(rs[i+1]):
+			flush(i) // HTTP|Post
+		case keepCapitals && unicode.IsLower(r) && i-1 > start && unicode.IsUpper(before) && unicode.IsUpper(rs[i-2]):
+			flush(i) // AND|forward
+		}
+	}
+	flush(len(rs))
+	return words
 }
 
 // TrifectaFromToolNames builds a trifecta summary from tool names alone, for a caller that knows
