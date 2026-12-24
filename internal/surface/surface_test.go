@@ -419,9 +419,17 @@ func TestProbeA2ASecurityRequirementsPosture(t *testing.T) {
 		id              string
 		severity        tech.Severity
 		markers         []string
+		responseExact   string
 		responseContain string
 		responseExclude string
+		descExclude     string
+		reasonContain   string
+		reasonExclude   string
+		fingerprint     string
 	}
+
+	// Stable baseline fingerprint for ("surface.a2a.weak-auth-scheme", "declared schemes: apiKey").
+	const baselineWeakAPIKeyFP = "a248961f77d45df2"
 
 	cases := []struct {
 		name         string
@@ -552,6 +560,28 @@ func TestProbeA2ASecurityRequirementsPosture(t *testing.T) {
 			}},
 		},
 		{
+			name: "fallback weak apiKey without security field preserves wording and fingerprint",
+			cardJSON: `{
+				"name": "LegacyApiKeyFallbackAgent",
+				"description": "Answers billing questions.",
+				"securitySchemes": {
+					"api_key": {"type": "apiKey"}
+				},
+				"signatures": [{"protected": "eyJ...", "signature": "abc"}]
+			}`,
+			wantExitCode: 1,
+			want: []wantFinding{{
+				id:            "surface.a2a.weak-auth-scheme",
+				severity:      tech.SeverityLow,
+				markers:       []string{"apiKey"},
+				responseExact: "declared schemes: apiKey",
+				descExclude:   "requirement",
+				reasonContain: "Only weak/shared-secret schemes declared on the Agent Card: apiKey",
+				reasonExclude: "branch",
+				fingerprint:   baselineWeakAPIKeyFP,
+			}},
+		},
+		{
 			name: "unused strong decoy with active apiKey",
 			cardJSON: `{
 				"name": "DecoyStrongAgent",
@@ -565,9 +595,12 @@ func TestProbeA2ASecurityRequirementsPosture(t *testing.T) {
 			}`,
 			wantExitCode: 1,
 			want: []wantFinding{{
-				id:       "surface.a2a.weak-auth-scheme",
-				severity: tech.SeverityLow,
-				markers:  []string{"apiKey"},
+				id:            "surface.a2a.weak-auth-scheme",
+				severity:      tech.SeverityLow,
+				markers:       []string{"apiKey"},
+				responseExact: "declared schemes: apiKey",
+				reasonContain: "Security requirement branch",
+				fingerprint:   baselineWeakAPIKeyFP,
 			}},
 		},
 		{
@@ -740,11 +773,26 @@ func TestProbeA2ASecurityRequirementsPosture(t *testing.T) {
 						t.Errorf("finding %q markers = %v, want marker %q", w.id, f.Evidence.Markers, m)
 					}
 				}
+				if w.responseExact != "" && f.Evidence.Response != w.responseExact {
+					t.Errorf("finding %q response = %q, want exact %q", w.id, f.Evidence.Response, w.responseExact)
+				}
 				if w.responseContain != "" && !strings.Contains(f.Evidence.Response, w.responseContain) {
 					t.Errorf("finding %q response = %q, want substring %q", w.id, f.Evidence.Response, w.responseContain)
 				}
 				if w.responseExclude != "" && strings.Contains(f.Evidence.Response, w.responseExclude) {
 					t.Errorf("finding %q response = %q, must not contain %q", w.id, f.Evidence.Response, w.responseExclude)
+				}
+				if w.descExclude != "" && strings.Contains(strings.ToLower(f.Description), strings.ToLower(w.descExclude)) {
+					t.Errorf("finding %q description = %q, must not contain %q", w.id, f.Description, w.descExclude)
+				}
+				if w.reasonContain != "" && !strings.Contains(f.Evidence.Reason, w.reasonContain) {
+					t.Errorf("finding %q reason = %q, want substring %q", w.id, f.Evidence.Reason, w.reasonContain)
+				}
+				if w.reasonExclude != "" && strings.Contains(strings.ToLower(f.Evidence.Reason), strings.ToLower(w.reasonExclude)) {
+					t.Errorf("finding %q reason = %q, must not contain %q", w.id, f.Evidence.Reason, w.reasonExclude)
+				}
+				if w.fingerprint != "" && f.Fingerprint != w.fingerprint {
+					t.Errorf("finding %q fingerprint = %q, want %q", w.id, f.Fingerprint, w.fingerprint)
 				}
 			}
 		})

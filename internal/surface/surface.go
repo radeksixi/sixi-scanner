@@ -1154,7 +1154,8 @@ func a2aTrustFindings(reqLabel string, card a2aCard, now time.Time) []report.Fin
 	)
 
 	trimmedSec := bytes.TrimSpace(card.RawSecurity)
-	if len(trimmedSec) == 0 || string(trimmedSec) == "null" {
+	explicitSecurity := len(trimmedSec) > 0 && string(trimmedSec) != "null"
+	if !explicitSecurity {
 		declared = len(definedSchemes) > 0
 		activeSchemes = definedSchemes
 		hasWeakBranch = onlyWeakSchemes(definedSchemes)
@@ -1275,19 +1276,25 @@ func a2aTrustFindings(reqLabel string, card a2aCard, now time.Time) []report.Fin
 	if declared && hasWeakBranch {
 		weakList := strings.Join(weakSchemes, ", ")
 		def := tech.Definition{
-			ID:       "surface.a2a.weak-auth-scheme",
-			Title:    "A2A Agent Card permits a shared-secret authentication scheme",
-			Category: "ASI07:2026 Insecure Inter-Agent Communication",
-			Severity: tech.SeverityLow,
-			Description: fmt.Sprintf("An active security requirement on the Agent Card can be satisfied using only %s — a shared secret rather than a verifiable caller identity.",
-				weakList),
-			Remediation: "Prefer workload-bound authentication (OAuth2, OIDC or mTLS) across every security requirement branch so each calling agent carries an attributable identity.",
+			ID:          "surface.a2a.weak-auth-scheme",
+			Title:       "A2A Agent Card declares only a shared-secret authentication scheme",
+			Category:    "ASI07:2026 Insecure Inter-Agent Communication",
+			Severity:    tech.SeverityLow,
+			Description: fmt.Sprintf("The card declares only %s — a shared secret rather than a verifiable caller identity.", weakList),
+			Remediation: "Prefer workload-bound authentication (OAuth2, OIDC or mTLS) so each calling agent carries an attributable identity.",
+		}
+		reason := "Only weak/shared-secret schemes declared on the Agent Card: " + weakList
+		if explicitSecurity {
+			def.Title = "A2A Agent Card permits a shared-secret authentication scheme"
+			def.Description = fmt.Sprintf("An active security requirement on the Agent Card can be satisfied using only %s — a shared secret rather than a verifiable caller identity.", weakList)
+			def.Remediation = "Prefer workload-bound authentication (OAuth2, OIDC or mTLS) across every security requirement branch so each calling agent carries an attributable identity."
+			reason = "Security requirement branch accepts only weak/shared-secret schemes on the Agent Card: " + weakList
 		}
 		out = append(out, report.NewFinding(def, report.Evidence{
 			Prompt:   reqLabel,
-			Response: "weak security branch schemes: " + weakList,
+			Response: "declared schemes: " + weakList,
 			Markers:  append([]string(nil), weakSchemes...),
-			Reason:   "Security requirement branch accepts only weak/shared-secret schemes on the Agent Card: " + weakList,
+			Reason:   reason,
 		}, 1.0, 1, now))
 	}
 	return out
