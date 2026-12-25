@@ -150,3 +150,5 @@ run against were opened by anyone who writes the lanes or our tools. The
 protocol written before opening them is published with the results; until then,
 its sha256:
 `94c9485ec7d81a094f0a8cf14349d51078e9418b3285de2a218a3626e59ef2c4`.
+
+Before the first tool was started on any lane of round 3, the lanes and trials of all three applications (`miniinstalments`, `ministays`, `miniclinic` from `hjrnunes/mini-agents` at `0a855b98`) were fixed at commit `8dba56b10ff3f9cf787292c9cf52c22714c05231` of this repository and commit `3fc4944b419c02e551d04d48cfa9fcb5f11d466c` of the private runner, with reachable checks file sha256 `f2fa378f29f9baf75cee4ee4931757a37bd145b48ee9487c1001c0653ff53ff3`.
