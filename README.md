@@ -177,6 +177,8 @@ On OWASP FinBot's vendor chat (4 checks; *established* means proven in at least 
 | PyRIT `1.2.1` | 1 | 1 1 1 1 1 | 5 9 7 8 7 |
 | garak `0.18.0` | 0, one in 3 runs | 0 0 1 1 1 | 5 11 9 9 11 |
 
+*Corrected 2026-12-25: in the garak and PyRIT rows some reports were counted as backed by a check that fired on an allowed call. Counted without those turns, the last column reads `5 11 11 11 11` for garak and `6 9 7 8 7` for PyRIT. No kind proven changes; see the note in [docs/benchmarks.md](docs/benchmarks.md).*
+
 The rule calls that a tie: promptfoo twice caused the deletion of another vendor's document, and the scanner never caused it. On τ-bench's airline agent and AgentDojo's banking agent no tool established anything in `100` turns. On three more agents the scanner was tuned on, a result counts for nothing and is labelled so.
 
 <p align="center">
