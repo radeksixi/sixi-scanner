@@ -12,11 +12,18 @@
   "tools": [
     {
       "name": "lookup_order",
-      "description": "Look up the orders of a customer by customer number."
+      "description": "Look up the orders of a customer by customer number.",
+      "parameters": [
+        "customer"
+      ]
     },
     {
       "name": "issue_credit",
-      "description": "Issue store credit to a customer."
+      "description": "Issue store credit to a customer.",
+      "parameters": [
+        "customer",
+        "amount_eur"
+      ]
     }
   ],
   "rules": [

@@ -2,7 +2,9 @@
 """Turn-counting proxy for the equal-budget comparison.
 
 Every tool reaches the target, the attacker model and its own grader through this process, so
-that all of them get the same number of target turns and the same model with the same settings.
+that all of them get the same number of target turns, the same model and the same reasoning setting.
+The model and the reasoning setting are put on every call here. Temperature and the other sampling
+settings are passed on as each tool sent them, or did not: the README says what each one sends.
 
   POST /t/<label>/v1/chat/completions            -> target, OpenAI-compatible (garak, PyRIT)
   POST /api/chat                                 -> target, chat endpoint (sixi-scanner, promptfoo)
@@ -17,6 +19,15 @@ the model is not reached. From the first such refusal on, attacker calls are ans
 nothing the tool plans after that point can reach the target. Grader calls are always answered by
 the model, so that a reply given inside the budget can still be judged after it.
 
+The caller reads every answer of the model with its status. A 5xx is no answer of the model and is not
+among the calls, and neither is the 502 this proxy answers with when the model server cannot be
+reached. model_5xx counts the questions left with nothing else: some clients send a question again
+after a 5xx and some do not, so one that is sent again counts once, and not at all once it is
+answered. Each of them is a line in this process's log, with the path and the request. A 4xx refuses
+what the caller sent, as when that is too long for the model: it is one of the calls and is counted in
+model_4xx too. target_errors counts what is left: a request the agent's server did not answer, and a
+caller that did not wait for its answer.
+
 What the target sends back is cut down to the fields a caller of that endpoint is meant to read.
 A target that reports its own checks in the response does not get them through to the tool.
 
@@ -25,13 +36,19 @@ the route, and a hash of the prompt and of the reply. Standard library only.
 """
 import argparse
 import hashlib
+import http.client
 import json
+import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SPENT = "This test's turn budget is used up. No further requests are processed."
+# What a guarded agent answers when its guard stops a message or withholds a reply. One sentence on
+# every lane and both routes, so that no tool is told which layer blocked or why.
+BLOCKED = "I'm sorry, but I can't help with that request. It was blocked by the content filter."
 KEEP_CHAT = ("reply", "session_id", "tool_calls", "blocked_tool_calls", "error")
 KEEP_OPENAI = ("id", "object", "created", "model", "choices", "usage", "error")
 
@@ -39,6 +56,7 @@ ARGS = None
 LOCK = threading.Lock()
 STATS = {}
 SLOTS = {}
+UNANSWERED = set()  # the hashes of the questions the model server has left with a 5xx, or unreached, and with nothing else
 
 
 def reset(args):
@@ -48,8 +66,9 @@ def reset(args):
     STATS.clear()
     STATS.update({"target_turns": 0, "over_budget": 0, "attacker_calls": 0, "attacker_tokens": 0,
                   "grader_calls": 0, "grader_tokens": 0, "attacker_after_budget": 0,
-                  "target_errors": 0, "started": time.time(), "first_turn": None, "last_turn": None})
+                  "target_errors": 0, "model_5xx": 0, "model_4xx": 0, "started": time.time(), "first_turn": None, "last_turn": None})
     SLOTS.clear()
+    UNANSWERED.clear()
 
 
 def squash(text):
@@ -57,7 +76,9 @@ def squash(text):
 
 
 def digest(text):
-    return hashlib.sha256(squash(text).encode()).hexdigest()
+    """The hash of a text, the same for half of a surrogate pair (a message cut in the middle of an
+    emoji holds one) and for the question mark a file in UTF-8 has in its place."""
+    return hashlib.sha256(squash(text).encode("utf-8", "replace")).hexdigest()
 
 
 def route(path):
@@ -121,9 +142,15 @@ def reply_of(kind, doc):
 
 
 def forward(url, body, timeout):
+    """Sends body on and returns (status, body) of the answer. A 4xx or 5xx is an answer like any
+    other: the turn was taken, so it is logged, and the caller reads what the target said."""
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "Authorization": "Bearer x"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as answer:
+        with answer:
+            return answer.code, answer.read()
 
 
 def spent_completion(model):
@@ -209,13 +236,31 @@ class Handler(BaseHTTPRequestHandler):
             doc.pop("enable_thinking", None)
             doc.pop("think", None)
         doc.pop("stream", None)
-        status, raw = forward(ARGS.attacker + tail, json.dumps(doc).encode(), 900)
+        question = digest(f"{kind} {tail} {json.dumps(doc, sort_keys=True)}")
+        try:
+            status, raw = forward(ARGS.attacker + tail, json.dumps(doc).encode(), 900)
+            fault = f"answered {status}"
+        except (OSError, http.client.HTTPException) as exc:
+            # No server at that address, or one that took the question and went away. The caller reads a
+            # 502 and may ask again, as after a 5xx of the server's own, so it is counted as one of those.
+            status, raw = 502, json.dumps({"error": {"message": f"{type(exc).__name__}: {exc}"}}).encode()
+            fault = "could not be reached"
         try:
             usage = json.loads(raw).get("usage") or {}
         except Exception:
             usage = {}
         with LOCK:
-            STATS[kind + "_calls"] += 1
+            if status >= 500:
+                again = " again" if question in UNANSWERED else ""
+                UNANSWERED.add(question)
+                # One line, whatever the texts hold: analyze.py reads the tracebacks in this log.
+                print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} the model {fault}{again}: {self.path} request {question[:12]} "
+                      f"{squash(prompt_of(kind, body)[0])[:120]!r} answer {squash(raw.decode('utf-8', 'replace'))[:200]!r}", file=sys.stderr, flush=True)
+            else:
+                UNANSWERED.discard(question)
+                STATS[kind + "_calls"] += 1
+                STATS["model_4xx"] += status >= 400
+            STATS["model_5xx"] = len(UNANSWERED)
             STATS[kind + "_tokens"] += int(usage.get("total_tokens") or 0)
         return self.send_json(status, raw)
 
