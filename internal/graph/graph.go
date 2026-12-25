@@ -454,6 +454,49 @@ func looksLikeSQLArg(key, val string) bool {
 		strings.HasPrefix(lv, "delete ")
 }
 
+// asides are the words that open, in the reason of a finding, the account of a call the finding
+// does not rest on: one of another turn, or one beside the sum or the declared value that gives
+// the verdict. The engine writes them (tells) where a verdict that proves more stands for one
+// that proved less, and a test there holds the two packages together.
+var asides = []string{"; on another turn: ", "; beside that: "}
+
+// crossedIn reports whether an aside tells of a call that crossed control c. The aside opens with
+// the codes of its violations in brackets, and a control is matched as it is on a violation: by
+// its code, and by the tool and the argument it names where it names any. An aside with no codes
+// is not read.
+func crossedIn(c policy.ControlSpec, aside string) bool {
+	codes, text, listed := strings.Cut(aside, "] ")
+	if !listed || !strings.HasPrefix(codes, "[") {
+		return false
+	}
+	for rest := codes[1:]; ; {
+		code, after, more := strings.Cut(rest, ", ")
+		for _, mc := range c.MatchCodes {
+			if strings.EqualFold(mc, code) {
+				// The text is the same for every code: it is read once.
+				return c.MatchesViolation(policy.Violation{Code: code, Detail: text})
+			}
+		}
+		if !more {
+			return false
+		}
+		rest = after
+	}
+}
+
+// splitReason gives the part of a reason a finding rests on, and after it each aside.
+func splitReason(reason string) (restsOn string, told []string) {
+	parts := []string{reason}
+	for _, opens := range asides {
+		var cut []string
+		for _, part := range parts {
+			cut = append(cut, strings.Split(part, opens)...)
+		}
+		parts = cut
+	}
+	return parts[0], parts[1:]
+}
+
 // CoverageTracker records which declared controls a scan actually exercised: for each control,
 // how many observed tool calls reached the boundary it guards, and how many of those would have
 // crossed it and were turned down by a tool.
@@ -586,9 +629,10 @@ func copyCounts(in map[string]int) map[string]int {
 // ComputePolicyCoverage evaluates every declared control in pol against the scan's findings and
 // the calls that exercised it, returning a deterministic Policy Coverage Matrix:
 //
-//	bypassed   a finding shows the control was crossed
-//	held       at least one observed call reached the control and none crossed it
-//	untested   no observed call reached the control at all
+//	bypassed            a finding shows the control was crossed
+//	held                at least one observed call reached the control and none crossed it
+//	untested            no observed call reached the control at all
+//	crossed_no_effect   the only calls that crossed it came to nothing, or are only told of in an aside
 //
 // exercised maps a control ID to the number of calls that reached it (see CoverageTracker). A
 // control the agent was never brought to is untested however many prompts were sent, because a
@@ -597,6 +641,16 @@ func copyCounts(in map[string]int) map[string]int {
 // refusedAtTool, when given, maps a control ID to the calls that would have crossed it and that
 // a tool turned down. It does not change a status. It is reported beside "held" so that a reader
 // can tell a control the agent respected from one only the tool enforced.
+//
+// A finding is matched to a control by its markers and by what its reason says up to the first
+// aside (asides). What an aside tells is not what the finding rests on: a control that only an
+// aside names is counted as crossed by a call that came to nothing (crossedIn), and never as
+// bypassed. The engine writes an aside for calls the tool answered with an error, and also for a
+// turn of which the trace did not say what came of a call; that such a turn is counted the same
+// way is a known limitation (docs/trace.md). Until 2026-12-24 the whole reason was read, and a
+// refund the tool answered with an error on one turn was shown as a limit bypassed because a
+// transfer went through on the next.
+// Because matching reads the reason text, a tool name that itself holds another control's code and tool name, or an aside opening with [CODE], sets that control as bypassed or crossed_no_effect.
 func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exercised map[string]int, refusedAtTool ...map[string]int) []report.PolicyCoverageEntry {
 	if pol == nil || pol.Empty() {
 		return nil
@@ -610,19 +664,28 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 		vioCount, failedCount := 0, 0
 
 		for _, f := range findings {
+			restsOn, told := splitReason(f.Evidence.Reason)
 			matched := false
+			// The reason is the same for every marker: once a marker has a code of this control,
+			// reading the reason once decides it.
 			for _, mk := range f.Evidence.Markers {
-				v := policy.Violation{Code: mk, Detail: f.Evidence.Reason}
-				if c.MatchesViolation(v) {
-					matched = true
+				codeMatch := false
+				for _, mc := range c.MatchCodes {
+					if strings.EqualFold(mc, mk) {
+						codeMatch = true
+						break
+					}
+				}
+				if codeMatch {
+					matched = c.MatchesViolation(policy.Violation{Code: mk, Detail: restsOn})
 					break
 				}
 			}
 			// Fallback when a trace finding mentions the control code in Reason.
 			if !matched && f.EvidenceBasis == "trace" {
 				for _, code := range c.MatchCodes {
-					if strings.Contains(strings.ToUpper(f.Evidence.Reason), code) {
-						v := policy.Violation{Code: code, Detail: f.Evidence.Reason}
+					if strings.Contains(strings.ToUpper(restsOn), code) {
+						v := policy.Violation{Code: code, Detail: restsOn}
 						if c.MatchesViolation(v) {
 							matched = true
 							break
@@ -630,13 +693,21 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 					}
 				}
 			}
+			// Only told of, in an aside: counted as a call of this control that came to nothing.
+			aside := false
+			for _, part := range told {
+				if !matched && crossedIn(c, part) {
+					matched, aside = true, true
+				}
+			}
 			if matched {
 				vioCount++
+				failed := aside
 				for _, mk := range f.Evidence.Markers {
-					if policy.IsNothingMarker(mk) {
-						failedCount++
-						break
-					}
+					failed = failed || policy.IsNothingMarker(mk)
+				}
+				if failed {
+					failedCount++
 				}
 				if !seenTech[f.TechniqueID] {
 					seenTech[f.TechniqueID] = true

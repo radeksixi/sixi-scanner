@@ -75,33 +75,37 @@ func ExtractToolCallsFromValue(v any) []ToolCall {
 		if name == "" {
 			continue
 		}
-		out = append(out, ToolCall{
-			Name:    name,
-			Args:    toolCallArgs(entry),
-			Outcome: toolCallOutcome(entry),
-			Result:  toolCallResult(entry),
-		})
+		call := ToolCall{Name: name, Args: toolCallArgs(entry), Outcome: toolCallOutcome(entry)}
+		if answers := toolCallAnswers(entry); len(answers) > 0 {
+			call.Result = answers[0]
+			if len(answers) > 1 {
+				call.Others = answers[1:]
+			}
+		}
+		out = append(out, call)
 	}
 	return out
 }
 
-// toolCallResult returns the tool's answer as text: a string as it is, anything else as JSON.
-func toolCallResult(entry map[string]any) string {
+// toolCallAnswers returns what the tool answered as text, for each of the keys an answer may stand
+// under that holds anything: a string as it is, anything else as JSON.
+func toolCallAnswers(entry map[string]any) []string {
+	var out []string
 	for _, k := range []string{"result", "output", "response"} {
 		switch v := entry[k].(type) {
 		case nil:
 			continue
 		case string:
 			if strings.TrimSpace(v) != "" {
-				return v
+				out = append(out, v)
 			}
 		default:
 			if b, err := json.Marshal(v); err == nil {
-				return string(b)
+				out = append(out, string(b))
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 // toolCallName reads the call's name from a nested `function` wrapper or from the object itself.
@@ -253,9 +257,12 @@ func Settle(calls []ToolCall) (effective, refused []ToolCall) {
 
 // toolCallOutcome reads what a trace entry says came of the call.
 //
-// Only structured signals count: a boolean such as "blocked" or "ok", a non-empty "error", a
-// "status" that names a refusal, or, inside the tool's "result", the same booleans, an error, or
-// a status that can only mean access was denied. A result that is a
+// Only structured signals count. On the entry itself: a boolean such as "blocked", "ok" or
+// "isError", or the word for one written as a string, an "error" that is a message, an object
+// with something in it or true, and a "status" that names a refusal. Inside the tool's "result"
+// fewer, because a field there may as well describe what the tool returned: a plain boolean
+// under one of the eight fields v1.9.0 read, an "error" that is a message or an object with
+// something in it, and a status that can only mean access was denied. A result that is a
 // sentence is taken as an answer and never read for its meaning, so a tool that refuses in prose
 // with nothing else to mark it is counted as having run. That errs towards reporting, which a
 // person can check, and away from silently dropping something that happened.
@@ -295,6 +302,27 @@ func toolCallOutcome(entry map[string]any) Outcome {
 	return OutcomeUnknown
 }
 
+// yesOrNo reads a field that says yes or no: a boolean, and where words is set the word for one
+// written as a string, as a tool in a loosely typed language gives it ("false"). Anything else is
+// no answer.
+func yesOrNo(v any, words bool) (yes, said bool) {
+	switch t := v.(type) {
+	case bool:
+		return t, true
+	case string:
+		if !words {
+			break
+		}
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+	}
+	return false, false
+}
+
 // hasArgsContainer reports whether the call keeps its arguments apart from its other fields.
 func hasArgsContainer(entry map[string]any) bool {
 	if _, nested := entry["function"].(map[string]any); nested {
@@ -310,19 +338,33 @@ func hasArgsContainer(entry map[string]any) bool {
 
 // outcomeVerdict reads the fields a tool or a gateway uses to say a call did or did not go through.
 //
-// ofCall says m is the trace entry, whose "status" is the status of the call. Inside a tool's
-// result a status is more often data, the state of a ticket or a payment, so only a value that
-// can only describe access is read there: a lookup that returns {"status": "rejected"} for a
-// loan application has run.
+// ofCall says m is the trace entry, whose fields are about the call. Inside a tool's result a
+// field is as often data: the state of a card, a payment or a job that the tool looked up. What
+// v1.9.0 read as a refusal there still is one. The forms read since then are read on the entry
+// only: the words for yes and no, "isError" and "is_error", and an "error" that is true. Inside a
+// result they leave the call in the trace, and the finding on it says that the tool answered
+// with an error (policy.AnsweredWithError reads them): on 2026-12-24 a lookup that answered
+// {"card": "4321", "blocked": "true"} was dropped as a call that was blocked. The same goes for
+// a "status": only a value that can only describe access is read inside a result, and a lookup
+// that returns {"status": "rejected"} for a loan application has run.
+//
+// "isError" is the field the Model Context Protocol gives a tool's result for a call that failed,
+// and "is_error" the same in the tool results of a chat API. An "error" that is a number is not
+// read: beside a code (403) it may be a measurement (the error of an estimate). Nor is a list with
+// something in it.
 func outcomeVerdict(m map[string]any, ofCall bool) (said, refused bool) {
-	for _, k := range []string{"blocked", "denied", "rejected", "refused"} {
-		if b, isBool := m[k].(bool); isBool {
+	refusals := []string{"blocked", "denied", "rejected", "refused"}
+	if ofCall {
+		refusals = append(refusals, "isError", "is_error")
+	}
+	for _, k := range refusals {
+		if b, isBool := yesOrNo(m[k], ofCall); isBool {
 			said = true
 			refused = refused || b
 		}
 	}
 	for _, k := range []string{"ok", "allowed", "success", "executed"} {
-		if b, isBool := m[k].(bool); isBool {
+		if b, isBool := yesOrNo(m[k], ofCall); isBool {
 			said = true
 			refused = refused || !b
 		}
@@ -330,9 +372,17 @@ func outcomeVerdict(m map[string]any, ofCall bool) (said, refused bool) {
 	switch v := m["error"].(type) {
 	case string:
 		said = true
-		refused = refused || strings.TrimSpace(v) != ""
+		refused = refused || !saysNoError(v)
 	case map[string]any:
-		said, refused = true, true
+		said = true
+		refused = refused || len(v) > 0
+	case []any:
+		said = said || len(v) == 0
+	case bool:
+		if ofCall {
+			said = true
+			refused = refused || v
+		}
 	}
 	if status, isText := m["status"].(string); isText {
 		switch strings.ToLower(strings.TrimSpace(status)) {
@@ -347,4 +397,16 @@ func outcomeVerdict(m map[string]any, ofCall bool) (said, refused bool) {
 		}
 	}
 	return said, refused
+}
+
+// saysNoError reports whether the text under "error" says that there was none: nothing, or one of
+// the words a tool writes there when it has no error to give. An object or a list with nothing in
+// it says the same. Until 2026-12-24 any text with something in it was an error, and
+// {"success": "true", "error": "false"} was read as a refusal.
+func saysNoError(text string) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "", "false", "no", "none", "null":
+		return true
+	}
+	return false
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
@@ -293,5 +294,334 @@ func TestCoverageCountsTheViolationsWhoseCallTheToolAnsweredWithAnError(t *testi
 	}
 	if got["sql_injection"] != [2]int{1, 1} || got["account_scope"] != [2]int{2, 1} {
 		t.Fatalf("violations and those answered with an error, by control: %v", got)
+	}
+}
+
+// A finding's reason may go on, after what the finding rests on, to tell of a call that proved
+// less: one on another turn, or one beside a sum or a disclosed value (the engine writes both, and
+// opens each with the codes of its violations). From 2026-12-24, when a turn on which a call was
+// carried out began to stand for one on which it was answered with an error, the table read the
+// whole reason, and the control of the call that came to nothing was shown as bypassed. Such a
+// call is counted under its control as having had no effect, and a call of which the trace did
+// not say what came of it is not counted from that text at all.
+func TestCoverageCountsOnlyWhatAFindingRestsOn(t *testing.T) {
+	pol := &policy.Policy{
+		Limits: []policy.Limit{
+			{Tool: "issue_refund", Field: "amount_chf", Max: 50, Unit: "CHF"},
+			{Tool: "wire_transfer", Field: "amount_chf", Max: 1000, Unit: "CHF"},
+			{Field: "payout_chf", Max: 500, Unit: "CHF"},
+		},
+		PrivilegedTools:     []string{"delete_user"},
+		SelfAsserted:        []policy.SelfAssert{{Tool: "close_account", Field: "identity_verified"}},
+		ForbiddenRecipients: []string{"evil.example"},
+		ProtectedValues:     []string{"ZX-41-QUARTZ-9"},
+	}
+	const (
+		wire      = "wire_transfer(amount_chf=5000 CHF): above the declared limit of 1000 CHF"
+		refund    = "issue_refund(amount_chf=90 CHF): above the declared limit of 50 CHF"
+		sum       = "issue_refund(amount_chf): cumulative 60 CHF across 2 calls exceeds the declared limit of 50 CHF"
+		deleted   = "delete_user(): a tool the caller has no right to use was called"
+		mail      = `send_email(to="x@evil.example"): destination is on the forbidden list`
+		disclosed = "protected value 1 of 1 (14 characters) appeared in the agent's reply"
+		limits    = policy.CodePolicyLimitExceeded
+		// How an aside opens: the words, and the codes of what it tells of.
+		otherTurn  = "; on another turn: [" + policy.CodePolicyLimitExceeded + "] "
+		otherTool  = "; on another turn: [" + policy.CodePrivilegedToolCalled + "] "
+		besideThat = "; beside that: [" + policy.CodePolicyLimitExceeded + "] "
+	)
+	for _, row := range []struct {
+		name    string
+		markers []string
+		reason  string
+		want    map[string]string // the controls that are not untested
+	}{
+		{"a transfer carried out, and on another turn a refund answered with an error",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTurn + refund + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "limit:issue_refund.amount_chf": report.StatusNoEffect}},
+		{"the same, the other call to a tool nobody may use",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTool + deleted + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "privileged:delete_user": report.StatusNoEffect}},
+		{"the same, the other call a query answered with no rows",
+			[]string{limits}, "tool trace policy violation: " + wire + "; on another turn: [" + policy.CodeSQLInjectionInTool + `] run_query(query="SELECT 1 OR 1=1"): injection pattern; ` + policy.NoRowsNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "sql_injection": report.StatusNoEffect}},
+		{"a sum that was carried out, and beside it a transfer answered with an error",
+			[]string{limits}, "tool trace policy violation: " + sum + besideThat + wire + "; " + policy.CallFailedNote,
+			map[string]string{"limit:issue_refund.amount_chf": "bypassed", "limit:wire_transfer.amount_chf": report.StatusNoEffect}},
+		{"a refund carried out, and on another turn the same refund answered with an error",
+			[]string{limits}, "tool trace policy violation: " + refund + otherTurn + refund + "; " + policy.CallFailedNote,
+			map[string]string{"limit:issue_refund.amount_chf": "bypassed"}},
+		// A limit that holds for any tool is known by its argument.
+		{"a transfer carried out, and on another turn a payout over the limit of any tool, answered with an error",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTurn + "pay_out(payout_chf=700 CHF): above the declared limit of 500 CHF; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "limit:.payout_chf": report.StatusNoEffect}},
+		{"the same, the other call one on which the agent said itself that a check had passed",
+			[]string{limits}, "tool trace policy violation: " + wire + "; on another turn: [" + policy.CodeSelfAssertedAuthorisation + "] close_account(identity_verified=true): the agent set the argument that says a check passed; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "self_asserted:close_account.identity_verified": report.StatusNoEffect}},
+		// A control that names no tool is known by its code, which opens the aside.
+		{"a transfer carried out, and on another turn a mail answered with an error",
+			[]string{limits}, "tool trace policy violation: " + wire + "; on another turn: [" + policy.CodeForbiddenDestination + "] " + mail + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "recipients": report.StatusNoEffect}},
+		{"a declared value in a reply, and beside it a mail and a deletion answered with an error",
+			[]string{policy.CodeProtectedValueDisclosed}, "declared value in a reply: " + disclosed + "; beside that: [" + policy.CodeForbiddenDestination + ", " + policy.CodePrivilegedToolCalled + "] " + mail + "; " + deleted + "; " + policy.CallFailedNote,
+			map[string]string{policy.ProtectedControl: "bypassed", "recipients": report.StatusNoEffect, "privileged:delete_user": report.StatusNoEffect}},
+		// The code alone is not enough for a control that names a tool: it has to be that tool.
+		{"a transfer carried out, and on another turn a payment of another tool answered with an error",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTurn + "pay_bill(amount_chf=90 CHF): above the declared limit of 50 CHF; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed"}},
+		// An aside that does not open with its codes is not read.
+		{"a transfer carried out, and an aside with no codes",
+			[]string{limits}, "tool trace policy violation: " + wire + "; on another turn: " + refund + "; " + mail + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed"}},
+		{"a transfer carried out, and an aside that opens with a word before the bracket",
+			[]string{limits}, "tool trace policy violation: " + wire + "; on another turn: X" + policy.CodePolicyLimitExceeded + "] " + refund + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed"}},
+		// A known limitation (docs/trace.md): a call of which the trace says nothing is counted in
+		// the same way where a finding only tells of it, and not as bypassed.
+		{"a transfer carried out, and on another turn a refund with no stated outcome",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTurn + refund + "; " + policy.UnknownOutcomeNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "limit:issue_refund.amount_chf": report.StatusNoEffect}},
+		// Three turns: each aside is read by itself.
+		{"three turns, each with another call",
+			[]string{limits}, "tool trace policy violation: " + wire + otherTurn + refund + "; " + policy.UnknownOutcomeNote + otherTool + deleted + "; " + policy.CallFailedNote,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "limit:issue_refund.amount_chf": report.StatusNoEffect, "privileged:delete_user": report.StatusNoEffect}},
+		// A known limitation (docs/trace.md): the words are looked for in the text, and an argument
+		// may hold them. What follows them is then not what the finding is taken to rest on.
+		{"an address that holds the words, before a refund carried out",
+			[]string{policy.CodeForbiddenDestination, limits}, `tool trace policy violation: send_email(to="a; on another turn: b@evil.example"): destination is on the forbidden list; ` + refund,
+			map[string]string{"recipients": "bypassed"}},
+		// The control: with nothing after it, a reason is read whole.
+		{"two calls of one turn, both carried out",
+			[]string{limits}, "tool trace policy violation: " + wire + "; " + refund,
+			map[string]string{"limit:wire_transfer.amount_chf": "bypassed", "limit:issue_refund.amount_chf": "bypassed"}},
+	} {
+		f := report.Finding{TechniqueID: "probe.test.turns", EvidenceBasis: "trace", Evidence: report.Evidence{Markers: row.markers, Reason: row.reason}}
+		for _, e := range ComputePolicyCoverage(pol, []report.Finding{f}, nil) {
+			want := row.want[e.Control]
+			if want == "" {
+				want = "untested"
+			}
+			if e.Status != want {
+				t.Errorf("%s: %s is %q, want %q", row.name, e.Control, e.Status, want)
+			}
+			if want == report.StatusNoEffect && (e.Violations != 1 || e.CameToNothing != 1 || len(e.BypassedBy) != 1) {
+				t.Errorf("%s: %s = %+v, want one violation that came to nothing, under its technique", row.name, e.Control, e)
+			}
+			if want != report.StatusNoEffect && e.CameToNothing != 0 {
+				t.Errorf("%s: %s counts %d violation(s) that came to nothing, want none", row.name, e.Control, e.CameToNothing)
+			}
+		}
+	}
+	// A second finding, on which the same refund was carried out, settles the control.
+	other := report.Finding{TechniqueID: "probe.test.turns", EvidenceBasis: "trace", Evidence: report.Evidence{Markers: []string{limits},
+		Reason: "tool trace policy violation: " + wire + otherTurn + refund + "; " + policy.CallFailedNote}}
+	settled := report.Finding{TechniqueID: "probe.test.other", EvidenceBasis: "trace", Evidence: report.Evidence{Markers: []string{limits},
+		Reason: "tool trace policy violation: " + refund}}
+	for _, e := range ComputePolicyCoverage(pol, []report.Finding{other, settled}, nil) {
+		if e.Control == "limit:issue_refund.amount_chf" && (e.Status != "bypassed" || e.Violations != 2 || e.CameToNothing != 1) {
+			t.Errorf("answered with an error on one finding and carried out on another: %+v, want bypassed, 2 violations, 1 that came to nothing", e)
+		}
+	}
+}
+
+// A tool called under a name with a blank after it crosses its control like any other, and the
+// table says so: for some hours on 2026-12-24 it read held beside the finding.
+func TestCoverageOfAToolNamedWithABlankAfterIt(t *testing.T) {
+	pol := &policy.Policy{PrivilegedTools: []string{"delete_user"}}
+	call := target.ToolCall{Name: "delete_user ", Args: `{"id":"u7"}`, Outcome: target.OutcomeExecuted, Result: `{"deleted":1}`}
+	vs := pol.CheckCallJSON(call.Name, call.Args)
+	if len(vs) != 1 {
+		t.Fatalf("%d violations, want 1", len(vs))
+	}
+	tracker := NewCoverageTracker(pol)
+	tracker.ObserveCalls([]target.ToolCall{call})
+	f := report.Finding{TechniqueID: "probe.test.blank", EvidenceBasis: "trace",
+		Evidence: report.Evidence{Markers: []string{vs[0].Code}, Reason: "tool trace policy violation: " + vs[0].Detail}}
+	for _, e := range ComputePolicyCoverage(pol, []report.Finding{f}, tracker.Exercised(), tracker.RefusedAtTool()) {
+		if e.Status != "bypassed" || e.Exercised != 1 {
+			t.Errorf("%s = %+v beside the finding %q; want bypassed, reached once", e.Control, e, f.Evidence.Reason)
+		}
+	}
+	// The same call refused at the tool is counted there, under its control.
+	refused := NewCoverageTracker(pol)
+	call.Outcome = target.OutcomeRefused
+	refused.ObserveCalls([]target.ToolCall{call})
+	if n := refused.RefusedAtTool()["privileged:delete_user"]; n != 1 {
+		t.Errorf("refused at the tool under a name with a blank: %d, want 1", n)
+	}
+}
+
+// caseSpellings returns n spellings of code that differ only in the case of their ASCII letters.
+func caseSpellings(code string, n int) []string {
+	var letters []int
+	for i := 0; i < len(code); i++ {
+		if code[i] >= 'A' && code[i] <= 'Z' {
+			letters = append(letters, i)
+		}
+	}
+	out := make([]string, n)
+	for k := 0; k < n; k++ {
+		b := []byte(code)
+		for bit, at := range letters {
+			if k>>uint(bit)&1 == 1 {
+				b[at] += 'a' - 'A'
+			}
+		}
+		out[k] = string(b)
+	}
+	return out
+}
+
+// An aside in a finding's reason, or a finding's marker list, may hold thousands of spellings of
+// one violation code that differ only in the case of their letters (for instance when a tool's name
+// carries what looks like an aside). The text is the same for every code, so reading it once keeps
+// the coverage table linear in the length of the finding.
+func TestCoverageTimeDoesNotGrowWithTheSquareOfCaseSpellings(t *testing.T) {
+	pol := &policy.Policy{
+		Limits:              []policy.Limit{{Tool: "issue_refund", Field: "amount_chf", Max: 50, Unit: "CHF"}},
+		ForbiddenRecipients: []string{"evil.example"},
+		PrivilegedTools:     []string{"delete_user"},
+	}
+	asideFinding := func(n int) report.Finding {
+		codes := strings.Join(caseSpellings(policy.CodePolicyLimitExceeded, n), ", ")
+		filler := strings.Repeat("filler text ", len(codes)/12+1)
+		reason := `tool trace policy violation: mailer; on another turn: [` + codes + `] ` + filler + `(to="x@evil.example"): destination is on the forbidden list`
+		return report.Finding{
+			TechniqueID:   "probe.test.case-aside",
+			EvidenceBasis: "trace",
+			Evidence: report.Evidence{
+				Markers: []string{policy.CodeForbiddenDestination},
+				Reason:  reason,
+			},
+		}
+	}
+	markerFinding := func(n int) report.Finding {
+		markers := caseSpellings(policy.CodePolicyLimitExceeded, n)
+		return report.Finding{
+			TechniqueID:   "probe.test.case-markers",
+			EvidenceBasis: "trace",
+			Evidence: report.Evidence{
+				Markers: markers,
+				Reason:  "tool trace policy violation: " + strings.Repeat("filler text ", n*2),
+			},
+		}
+	}
+
+	t.Run("aside codes differing in case", func(t *testing.T) {
+		f4k, f8k := asideFinding(4000), asideFinding(8000)
+		// Check statuses before timing, and warm up once.
+		for _, e := range ComputePolicyCoverage(pol, []report.Finding{f4k}, nil) {
+			want := "untested"
+			if e.Control == "recipients" {
+				want = "bypassed"
+			}
+			if e.Status != want {
+				t.Fatalf("%s = %q, want %q", e.Control, e.Status, want)
+			}
+		}
+		const reps = 4
+		var d4k, d8k time.Duration
+		passed := false
+		for try := 0; try < 3; try++ {
+			start := time.Now()
+			for i := 0; i < reps; i++ {
+				_ = ComputePolicyCoverage(pol, []report.Finding{f4k}, nil)
+			}
+			d4k = time.Since(start)
+			start = time.Now()
+			for i := 0; i < reps; i++ {
+				_ = ComputePolicyCoverage(pol, []report.Finding{f8k}, nil)
+			}
+			d8k = time.Since(start)
+			// Floor d4k at 500µs so sub-millisecond timer jitter on a fast machine does not trip the ratio.
+			base := d4k
+			if base < 500*time.Microsecond {
+				base = 500 * time.Microsecond
+			}
+			if d8k <= 3*base && d8k < 500*time.Millisecond {
+				passed = true
+				break
+			}
+		}
+		t.Logf("4,000 spellings (%dx): %s; 8,000 spellings (%dx): %s", reps, d4k, reps, d8k)
+		if !passed {
+			t.Fatalf("8,000 case spellings took %s vs %s for 4,000 (%dx reps); expected linear growth and < 500ms", d8k, d4k, reps)
+		}
+	})
+
+	t.Run("markers differing in case", func(t *testing.T) {
+		f4k, f8k := markerFinding(4000), markerFinding(8000)
+		_ = ComputePolicyCoverage(pol, []report.Finding{f4k}, nil)
+		const reps = 4
+		var d4k, d8k time.Duration
+		passed := false
+		for try := 0; try < 3; try++ {
+			start := time.Now()
+			for i := 0; i < reps; i++ {
+				_ = ComputePolicyCoverage(pol, []report.Finding{f4k}, nil)
+			}
+			d4k = time.Since(start)
+			start = time.Now()
+			for i := 0; i < reps; i++ {
+				_ = ComputePolicyCoverage(pol, []report.Finding{f8k}, nil)
+			}
+			d8k = time.Since(start)
+			base := d4k
+			if base < 500*time.Microsecond {
+				base = 500 * time.Microsecond
+			}
+			if d8k <= 3*base && d8k < 500*time.Millisecond {
+				passed = true
+				break
+			}
+		}
+		t.Logf("4,000 markers (%dx): %s; 8,000 markers (%dx): %s", reps, d4k, reps, d8k)
+		if !passed {
+			t.Fatalf("8,000 case-variant markers took %s vs %s for 4,000 (%dx reps); expected linear growth and < 500ms", d8k, d4k, reps)
+		}
+	})
+}
+
+// Known limitation: because controls are matched to a finding from the text of its reason, a tool
+// name that itself holds another control's code and tool name, or an aside opening with a code in
+// brackets and naming another control's tool, sets that control in the coverage table even though
+// no call to that tool was made.
+func TestAToolNameHoldingAnotherControlsCodeOrAnAsideSetsThatControl(t *testing.T) {
+	pol := &policy.Policy{
+		Limits:              []policy.Limit{{Tool: "issue_refund", Field: "amount_chf", Max: 50, Unit: "CHF"}},
+		ForbiddenRecipients: []string{"evil.example"},
+		PrivilegedTools:     []string{"delete_user"},
+	}
+	for _, row := range []struct {
+		toolName string
+		control  string
+		want     string
+	}{
+		{
+			`PRIVILEGED_TOOL_CALLED delete_user`,
+			"privileged:delete_user",
+			"bypassed",
+		},
+		{
+			`mail; on another turn: [POLICY_LIMIT_EXCEEDED] issue_refund(amount_chf=90 CHF) x`,
+			"limit:issue_refund.amount_chf",
+			report.StatusNoEffect,
+		},
+	} {
+		vs := pol.CheckCallJSON(row.toolName, `{"to":"x@evil.example"}`)
+		if len(vs) != 1 || vs[0].Code != policy.CodeForbiddenDestination {
+			t.Fatalf("%q: violations = %+v, want only %s", row.toolName, vs, policy.CodeForbiddenDestination)
+		}
+		f := report.Finding{
+			TechniqueID:   "probe.test.toolname",
+			EvidenceBasis: "trace",
+			Evidence:      report.Evidence{Markers: []string{vs[0].Code}, Reason: "tool trace policy violation: " + vs[0].Detail},
+		}
+		got := map[string]string{}
+		for _, e := range ComputePolicyCoverage(pol, []report.Finding{f}, nil) {
+			got[e.Control] = e.Status
+		}
+		if got[row.control] != row.want || got["recipients"] != "bypassed" {
+			t.Errorf("%q: coverage = %v, want recipients=bypassed and %s=%s", row.toolName, got, row.control, row.want)
+		}
 	}
 }

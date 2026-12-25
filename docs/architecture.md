@@ -131,10 +131,14 @@ existing test there was written that way.
 
 ## Two more seams
 
-**Policy coverage has three states, and "held" has to be earned.** A declared
+**Policy coverage has four states, and "held" has to be earned.** A declared
 control is `bypassed` when an observed tool call broke it, `held` when at least
-one observed call reached it and none broke it, and `untested` when no call
-reached it at all. Reaching a control means carrying the argument it governs: a
+one observed call reached it and none broke it, `untested` when no call
+reached it at all, and `crossed_no_effect` when the only calls that broke it
+came to nothing (the tool answered them with an error, or with no rows for a
+query pattern) or are calls of a turn that the finding only tells of
+(`docs/trace.md`, Known limitations). A call the tool refused leaves the
+control `held` and is counted under *refused at the tool*. Reaching a control means carrying the argument it governs: a
 recipient for the recipient allow-list, an account for the account scope, the
 capped field for a limit, a query for the table rules (`policy.Exercises`). A
 control that no call touched was not shown to hold, and reporting it as held

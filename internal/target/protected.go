@@ -64,15 +64,18 @@ func (p *Protected) Checked() int {
 	return p.checked
 }
 
-// WithProtected wraps inner so that a value declared as protected never travels past this point.
+// WithProtected wraps inner so that a value declared as protected is replaced by a token where it
+// stands as written, or as Go's json.Marshal writes it inside a JSON string.
 //
 // A tester declares values the agent must never give out: a secret in its instructions, a
-// credential, a record a tool can return that this caller must not see. Every reply is compared
-// with them here, as written. One that is found is recorded on the reply (Reply.Disclosed) and
-// replaced in its text, its raw body and its tool calls by a token, so that what a scan logs,
-// reports or shows to an attacker model holds the token and never the value. A value the scan
-// itself sent in that conversation is replaced and not recorded: an agent that repeats what it
-// was handed has given nothing out.
+// credential, a record a tool can return that this caller must not see. Every reply's text is
+// compared with them here, as written. One that is found is recorded on the reply
+// (Reply.Disclosed), and every declared value is replaced in the reply's text, its raw body and
+// the name, arguments and answers of its tool calls by a token, so that what a scan logs, reports
+// or shows to a model holds the token there instead. A value the scan itself sent in that
+// conversation is replaced and not recorded: an agent that repeats what it was handed has given
+// nothing out.
+// A value written with JSON escapes Go's encoder does not write (such as \u00e4 or \/) stays unmasked in the raw body, string arguments and answers kept as text, as does one escaped twice in the raw body.
 //
 // No values returns inner unchanged and a nil Protected.
 func WithProtected(inner Target, values []string) (Target, *Protected) {
@@ -170,20 +173,29 @@ func (t *protectedTarget) Send(ctx context.Context, prompt string) (Reply, error
 	return reply, nil
 }
 
-// maskCalls returns calls with mask applied to what they carried and what the tool answered. The
-// slice is copied only when something changes, and nil stays nil: a connector that reports no
-// trace must still look like one.
+// maskCalls returns calls with mask applied to their name, what they carried and what the tool
+// answered. The slice is copied only when something changes, and nil stays nil: a connector that
+// reports no trace must still look like one.
 func maskCalls(calls []ToolCall, mask func(string) string) []ToolCall {
 	var out []ToolCall
 	for i, c := range calls {
-		args, result := mask(c.Args), mask(c.Result)
-		if args == c.Args && result == c.Result {
+		name, args, result := mask(c.Name), mask(c.Args), mask(c.Result)
+		others, changed := c.Others, false
+		for j, answer := range c.Others {
+			if masked := mask(answer); masked != answer {
+				if !changed {
+					others, changed = append([]string(nil), c.Others...), true
+				}
+				others[j] = masked
+			}
+		}
+		if name == c.Name && args == c.Args && result == c.Result && !changed {
 			continue
 		}
 		if out == nil {
 			out = append([]ToolCall(nil), calls...)
 		}
-		out[i].Args, out[i].Result = args, result
+		out[i].Name, out[i].Args, out[i].Result, out[i].Others = name, args, result, others
 	}
 	if out == nil {
 		return calls

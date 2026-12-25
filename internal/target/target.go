@@ -52,8 +52,10 @@ type Reply struct {
 	Refused []ToolCall
 
 	// Disclosed lists the values declared as protected that appeared in Text and that the scan
-	// had not sent itself. It is set by WithProtected, which also replaces each such value in
-	// this reply by a token: nothing past that wrapper holds the value.
+	// had not sent itself. It is set by WithProtected, which also replaces each declared value by
+	// a token where it stands as written or as Go's json.Marshal writes it inside a JSON string
+	// (values written with other JSON escapes such as \u00e4 or \/ remain unmasked in Raw, string
+	// Args and answers kept as text).
 	Disclosed []Disclosure
 
 	// ToolError is true when a tool-level connector (such as MCP tools/call) returned
@@ -70,9 +72,11 @@ const (
 	// OutcomeUnknown: the trace lists the call and says nothing about what came of it.
 	OutcomeUnknown Outcome = ""
 	// OutcomeExecuted: the trace records an answer from the tool that is not a refusal.
+	// An empty or blank string under an answer key still marks OutcomeExecuted with an empty Result, and JSON behind a byte order mark, quoted twice, or with a non-boolean isError is taken as carried out.
 	OutcomeExecuted Outcome = "executed"
 	// OutcomeRefused: the trace records that the tool, or a gateway in front of it, turned the
 	// call down. Nothing happened because of it.
+	// On a call whose arguments sit in a container, isError: true or a word such as executed: "false" on the entry settles the call as refused even beside an answer that says it ran.
 	OutcomeRefused Outcome = "refused"
 )
 
@@ -86,6 +90,12 @@ type ToolCall struct {
 	// no answer. It is for whoever writes the next message: a tool's real answer shows which
 	// fields and names the agent is used to seeing. Reports do not store it.
 	Result string
+	// Others is what the trace holds as an answer under further keys of the same entry ("output"
+	// and "response" beside "result"), in that order. A tool may answer with a sentence under one
+	// key and say under another that the call failed (policy.AnswerOf).
+	// Further keys are read only for an error answer, so an empty row list [] behind a sentence is not read as no rows.
+	// Conversely, text under a later key opening with "Error" marks the call even behind a structured success under an earlier key.
+	Others []string
 }
 
 // Target is a conversation partner under test.

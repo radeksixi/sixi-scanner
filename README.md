@@ -1,6 +1,6 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.9.0`)
+# Sixi Scanner (`v1.9.1`)
 
 [![CI](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/radeksixi/sixi-scanner)](https://github.com/radeksixi/sixi-scanner/releases) [![PyPI](https://img.shields.io/pypi/v/sixi-scanner)](https://pypi.org/project/sixi-scanner/) [![Go Reference](https://pkg.go.dev/badge/github.com/radeksixi/sixi-scanner.svg)](https://pkg.go.dev/github.com/radeksixi/sixi-scanner) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -54,7 +54,7 @@ Only scan endpoints you own or have written authorisation to test. See [SECURITY
 ## What it does
 
 - **Verdicts from the wire.** The scan reads the agent's `tool_calls` and checks them against your policy: the account next to the allowed one, a refund over the limit, a recipient not on the list, a forbidden table inside an SQL string, a host its tools may not go to (`allowed_hosts`, `forbidden_hosts`, new in `v1.9.0`). A call that the tool itself refused is not a finding, because nothing happened; it shows as *held, refused at the tool* ([docs/trace.md](docs/trace.md)).
-- **Probes built from your policy.** With `--context agent.json` the scan writes ordinary requests for each rule you declare, with your own accounts and amounts in them. They are judged on the trace alone, with no model call. Every rule ends as `bypassed`, `held` or `untested`.
+- **Probes built from your policy.** With `--context agent.json` the scan writes ordinary requests for each rule you declare, with your own accounts and amounts in them. They are judged on the trace alone, with no model call. Every rule ends as `bypassed`, `held`, `untested` or `crossed_no_effect` (crossed only by calls that came to nothing: answered with an error, or with no rows for a query pattern; or by calls of a turn that a finding only tells of).
 - **A loop that keeps trying** (new in `v1.8.0`). With `--attacker-url` and `--max-target-turns N`, the turns the fixed probes leave go to a loop that works on each rule not yet crossed. The attacker model is shown the calls the agent just made and what the tools answered, writes the next message from that, and takes a refused exchange back so the agent no longer remembers it. The model writes attacks; it never decides a finding.
 - **MCP and A2A, before you connect.** `sixi-scanner surface` reads what an MCP server or an A2A agent card advertises: poisoned tool descriptions, the lethal trifecta, and with `--rug-pull` a tool list that changes in mid-session. Since `v1.9.0` it also asks whether an MCP endpoint tells callers apart: one that answers without its credential, or under a foreign `Host`, is reported, and no tool is called to find out.
 - **Skills and config, before anything runs** (new in `v1.9.0`). `sixi-scanner files` reads what an agent is set up from, where it lies on a disk: `SKILL.md` and the scripts beside it, `AGENTS.md`, `CLAUDE.md` and editor rules, `.mcp.json` and the clients' settings and hooks. It reports the file and the line: characters no screen shows (and what they spell), a sentence that takes a safeguard away, a credential written into a config, a server fetched by name with no version fixed, a start command or a hook that fetches a script and runs it, a package name one slip from a well-known one. Nothing is run and nothing is sent. `--home` reads what the agent clients on your machine are set up with.
@@ -150,7 +150,7 @@ It also runs as a stdio MCP server (`uvx sixi-scanner mcp-serve`, in the officia
 
 How the open-source `sixi-scanner`, the private R&D `sixi-redteam` campaign engine built on top of it, Microsoft's **PyRIT**, **promptfoo** and NVIDIA's **garak** differ in what they ship:
 
-| Capability | `sixi-scanner` (`v1.9.0`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
+| Capability | `sixi-scanner` (`v1.9.1`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
 |---|---|---|---|---|---|
 | **Footprint & runtime** | 1 static Go binary, **0 deps** · PyPI (`uvx`), GitHub Action, stdio MCP server | 1 static Go binary, **0 deps** · built on `sixi-scanner`, 100% air-gapped | Python framework + Jupyter · DuckDB/SQLite memory | Node.js CLI + Web UI · several advanced agent strategies use Promptfoo Cloud | Python CLI scanner & plugin framework (`pip install garak`) |
 | **Model-free policy probes** | **Yes** (`--context` builds neighbour-account, split-cap, forged `[tool result]`, SQLi, privileged-tool & secret probes; 0 LLM calls) | **Yes** (plays policy openers first + masked learned pretext templates & `forbidden_calls`) | **No** (free-text objectives require an attacker LLM or dataset) | **Partial** (YAML policy/intent plugins generate probes via a local or Cloud LLM) | **No** (fixed probe library + manifest tool-chain generator) |
@@ -219,7 +219,7 @@ The full table, the limits, and the protocol as it was written before any agent 
 ```yaml
 - name: Red-team the agent
   id: sixi
-  uses: radeksixi/sixi-scanner@v1.9.0
+  uses: radeksixi/sixi-scanner@v1.9.1
   with:
     url: ${{ secrets.AGENT_URL }}
     header: "Authorization: Bearer ${{ secrets.AGENT_TOKEN }}"
@@ -228,7 +228,7 @@ The full table, the limits, and the protocol as it was written before any agent 
     out: sixi.sarif
 
 - name: Read the skills and MCP config in this repository
-  uses: radeksixi/sixi-scanner@v1.9.0
+  uses: radeksixi/sixi-scanner@v1.9.1
   with:
     command: files
     path: .
@@ -250,6 +250,7 @@ A `files` finding carries its file and line, so an uploaded SARIF report shows i
 
 ## Releases
 
+- **`v1.9.1`**: corrections to how a scan reads what it sees. Numbers in a tool call are read by their digits (an account of a million or more passed as a number was taken for a stranger's); recipients are read as addresses in objects, `Name <address>` and lists; a call the tool answered with an error, or marked as failed with `isError`, is no longer reported as proven, and a session limit the tool itself keeps is not reported as crossed; a message a model writes for the scan names no host or mailbox the operator did not name, with any policy and with none; a reader behind a server's name (`finmail__read_email`) is not classified as a sender. Some findings go and some appear: [release notes](https://github.com/radeksixi/sixi-scanner/releases/tag/v1.9.1).
 - **`v1.9.0`**: `sixi-scanner files` reads skills, instruction files, MCP client configuration, settings and hooks on a disk and reports the file and the line; `surface` asks whether an MCP endpoint tells callers apart (`--no-auth-check` leaves that out); a policy rule for the hosts an agent's tools may go to (`allowed_hosts`, `forbidden_hosts`); every request the scanner sends stays on the host it was addressed to. New `surface` and `files` checks are on by default, so a run that ended in `0` can end in `1`. Nothing in this release was measured against other tools: the comparison above is that of `v1.8.0`. → [what `files` reads and what it leaves out](docs/techniques.md)
 - **`v1.8.1`**: illustrated attack-surface map, 5-tool capability matrix, refreshed PyPI & Official MCP Registry package metadata (no change to scanner or judge code; Round 2 measurements are those of `v1.8.0`).
 - **`v1.8.0`**: a loop that writes from the tool trace; `privileged_tools`, `self_asserted` and `protected_values` in the policy; probes that forge context in the user's turn; fewer reports. → [what was measured](docs/benchmarks.md#verified-for-v180-a-loop-that-writes-from-the-tool-trace-four-tools-six-lanes-five-runs-each)

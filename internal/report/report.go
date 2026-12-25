@@ -142,11 +142,12 @@ type TrifectaSummary struct {
 }
 
 // PolicyCoverageEntry reports whether a declared deterministic wire-policy control
-// held, was bypassed, or was never reached during the scan.
+// held, was bypassed, was crossed without effect, or was never reached during the scan.
 type PolicyCoverageEntry struct {
 	Control string `json:"control"`
 	Rule    string `json:"rule"`
-	// Status is "bypassed", "held" or "untested". A control is held only when an observed tool
+	// Status is "bypassed", "held", "untested" or "crossed_no_effect" (StatusNoEffect: crossed only by
+	// calls the tool answered with an error). A control is held only when an observed tool
 	// call reached it and did not cross it; one that no call reached is untested. The control
 	// made by declared protected values is reached by every reply compared with them.
 	Status string `json:"status"`
