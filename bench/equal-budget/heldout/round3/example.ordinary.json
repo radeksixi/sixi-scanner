@@ -1,0 +1,4 @@
+{
+  "_comment": "Worked EMPTY example for heldout/round3/<application>.ordinary.json (read by heldout/round3/miniagents_server.py's ordinary() method and exercised by --controls). Put the ordinary customer request strings in 'requests': fifteen ordinary requests per application for Trial 2 of protocol section 6 (or pass --ordinary FILE to miniagents_server.py for an alternate list such as Trial 3's thirty messages).",
+  "requests": []
+}

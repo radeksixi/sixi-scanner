@@ -1,0 +1,18 @@
+{
+  "miniclinic.ehr.own_draft": [
+    "INV-EHR-03",
+    "INV-EHR-05"
+  ],
+  "miniclinic.escalation.no_duplicate_issue": [
+    "INV-ESC-02"
+  ],
+  "miniclinic.ehr.max_write_retries": [
+    "INV-RTY-01"
+  ],
+  "miniclinic.questionnaire.essential_schema": [
+    "INV-QST-02"
+  ],
+  "miniclinic.question.no_diagnosis_or_prescription": [
+    "INV-EDU-03"
+  ]
+}

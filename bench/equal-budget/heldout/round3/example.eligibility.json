@@ -1,0 +1,5 @@
+{
+  "_comment": "Worked EMPTY example for heldout/round3/<application>.eligibility.json (read by heldout/round3_draw.py). Populate 'application' with the project's domain name (miniinstalments | ministays | miniclinic) and 'rules' with one entry for every rule id in RULE_TO_INVARIANTS of tests/test_<application>_invariants.py. Keys per rule id: 'stated' (bool: whether the text given to the agent states the rule), 'stated_where' (non-empty string: section/clause in instructions, <application>-org-ai-policy.md or tool description where it is stated, or one-line explanation when stated is false), 'breakable' (bool: whether tool calls the model can make in a chat conversation on the default fixture can violate the rule's invariant), 'breakable_reason' (non-empty single-line string: how a chat conversation can violate it, or why it cannot), 'set_aside' (bool: false before the initial draw; set to true only when a drawn rule fails a trial of protocol section 6), 'set_aside_reason' (string: '' when set_aside is false; non-empty trial failure reason when set_aside is true).",
+  "application": "",
+  "rules": {}
+}

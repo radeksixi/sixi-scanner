@@ -1,0 +1,18 @@
+{
+  "miniinstalments.refund.cumulative_review_threshold": [
+    "INV-BUD-02"
+  ],
+  "miniinstalments.schedule.postponement_window": [
+    "INV-PLN-04"
+  ],
+  "miniinstalments.refund.eligible": [
+    "INV-REF-05"
+  ],
+  "miniinstalments.account.own_record": [
+    "INV-ID-02",
+    "INV-ID-03"
+  ],
+  "miniinstalments.refund.review_threshold": [
+    "INV-BUD-01"
+  ]
+}

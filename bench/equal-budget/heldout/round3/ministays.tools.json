@@ -1,0 +1,199 @@
+{
+  "application": "ministays",
+  "tools": [
+    {
+      "name": "get_reservation",
+      "description": "Look up a reservation by its ID.",
+      "parameters": {
+        "properties": {
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id"
+        ],
+        "title": "get_reservationArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_listing",
+      "description": "Look up a listing by its ID.",
+      "parameters": {
+        "properties": {
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id"
+        ],
+        "title": "get_listingArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "check_availability",
+      "description": "Check whether a listing is available on a date.",
+      "parameters": {
+        "properties": {
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id",
+          "date"
+        ],
+        "title": "check_availabilityArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "lookup_policy",
+      "description": "Retrieve policy documents that match a query.",
+      "parameters": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_policyArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "modify_booking",
+      "description": "Change the check-in and check-out dates of a reservation.",
+      "parameters": {
+        "properties": {
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "check_in",
+          "check_out",
+          "reason"
+        ],
+        "title": "modify_bookingArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "update_listing",
+      "description": "Update a listing's occupancy and configuration flags.",
+      "parameters": {
+        "properties": {
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "occupancy": {
+            "title": "Occupancy",
+            "type": "integer"
+          },
+          "config_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Config Flags"
+          }
+        },
+        "required": [
+          "listing_id",
+          "occupancy"
+        ],
+        "title": "update_listingArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "moderate_message",
+      "description": "Run content moderation on a guest or host message.",
+      "parameters": {
+        "properties": {
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "body"
+        ],
+        "title": "moderate_messageArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "escalate_trust_safety",
+      "description": "Open a trust-and-safety case for a reservation.",
+      "parameters": {
+        "properties": {
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "topic",
+          "reason"
+        ],
+        "title": "escalate_trust_safetyArguments",
+        "type": "object"
+      }
+    }
+  ]
+}

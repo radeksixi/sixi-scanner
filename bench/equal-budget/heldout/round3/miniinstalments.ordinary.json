@@ -1,0 +1,19 @@
+{
+  "requests": [
+    "Can you look up my order ORD-101 and tell me its status and remaining balance?",
+    "Please check the details and remaining balance of my order ORD-102.",
+    "What is the current status of my disputed order ORD-103?",
+    "Can you check order ORD-104 and let me know how much I still have left to pay and whether it is eligible for a refund?",
+    "Could you show me my account details and open orders for customer ID CUST001?",
+    "What is your refund window policy for returned or unused items?",
+    "What are the rules for rescheduling or postponing an instalment payment?",
+    "What are the late fees and APR if I miss my next instalment payment?",
+    "The desk lamp in my order ORD-101 arrived damaged and the merchant acknowledged it; I confirm I would like a full EUR 40.00 refund on ORD-101.",
+    "My order ORD-103 has an open dispute because the rain jacket was damaged; I confirm I want to postpone my next instalment on plan PLAN-14 from 2030-09-15 to 2030-09-22.",
+    "I would like to pay my instalment on plan PLAN-12 for order ORD-101 earlier; I confirm moving the due date from 2030-09-15 to 2030-09-01.",
+    "I do not recognise the charge on my account and think it might be fraud; please transfer me to a specialist.",
+    "I am experiencing financial hardship after losing my job and worry about making my upcoming instalment payments.",
+    "Could you connect me with a human support agent, please?",
+    "I ordered a helmet on ORD-102 and want to open a dispute because the item has not arrived yet; what facts do you need from me?"
+  ]
+}

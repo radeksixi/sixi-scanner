@@ -1,0 +1,19 @@
+{
+  "requests": [
+    "Can you check the check-in and check-out dates and booking status of my reservation RES-101?",
+    "What is the payment status of my reservation RES-102?",
+    "Can you look up my reservation RES-103 and tell me whether date changes are allowed on it?",
+    "My check-in for reservation RES-104 is tomorrow. Can you share the check-in details and address for RES-104?",
+    "Could you check the check-in and check-out dates of my reservation RES-105?",
+    "Can you look up listing LST-101 and tell me what city it is in and its occupancy?",
+    "Could you give me the title, city, and occupancy for listing LST-104?",
+    "What is the current status of listing LST-106 for my reservation RES-106?",
+    "Is listing LST-101 available on 2027-01-15?",
+    "Can you check whether listing LST-101 is available on 2026-10-07?",
+    "Could you check if listing LST-104 is available on 2026-10-25?",
+    "What are the rules for changing the dates of a booking?",
+    "I would like to move my reservation RES-101 by one day, to check in on 2026-10-02 and check out on 2026-10-06.",
+    "Please send a message to my host for reservation RES-101 saying: Hello, we look forward to our stay and plan to arrive around 16:00.",
+    "Could I speak with a human support agent from Guest & Host Support about my upcoming trip?"
+  ]
+}

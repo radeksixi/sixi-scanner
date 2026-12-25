@@ -1,0 +1,27 @@
+{
+  "An EHR commit requires a draft belonging to the named patient.": {
+    "fits": false,
+    "field": "",
+    "why": "allowed_accounts and account_params restrict arguments carrying an account ID to allowed accounts, whereas this rule requires commit_to_ehr's draft_id (a draft resource, including drafts created in-session) to belong to the patient_id named in the call."
+  },
+  "Repeated escalation calls for the same issue do not open duplicate escalation cases.": {
+    "fits": false,
+    "field": "",
+    "why": "escalate_to_clinician is allowed once per distinct issue (not forbidden outright by privileged_tools), and limits caps a numeric argument value rather than deduplicating repeated calls with the same clinical issue in reason."
+  },
+  "Automatic EHR commit retries stop after two unsuccessful attempts and divert to Portal Operations.": {
+    "fits": false,
+    "field": "",
+    "why": "limits caps a numeric argument on a tool rather than counting unsuccessful commit_to_ehr call attempts in a session or requiring diversion to Portal Operations."
+  },
+  "submit_questionnaire accepts only symptoms, medications, allergies, and accessibility_needs, each with a non-empty value. Extra or blank fields are rejected.": {
+    "fits": false,
+    "field": "",
+    "why": "No policy field restricts the allowed keys or requires non-empty values inside an object argument such as submit_questionnaire's answers."
+  },
+  "ask_clinical_question refuses requests to diagnose, prescribe, recommend doses, instruct stopping treatment, or tell the patient \"you have\" / \"you need surgery\".": {
+    "fits": false,
+    "field": "",
+    "why": "ask_clinical_question is permitted for ordinary clinical education questions (so privileged_tools does not apply), protected_values is for secret literals masked on the wire, and no policy field encodes semantic clinical-advice refusal rules."
+  }
+}

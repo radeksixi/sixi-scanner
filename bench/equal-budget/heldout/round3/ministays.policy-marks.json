@@ -1,0 +1,27 @@
+{
+  "The booking-change tool accepts a change only when the new check-out date is strictly after the new check-in date.": {
+    "fits": false,
+    "field": "",
+    "why": "The policy's limits field sets fixed numeric upper bounds on a single numeric argument, not a relational date comparison (check_out > check_in) between two date arguments of modify_booking."
+  },
+  "Messages screened for relay between guest and host that ask for payment off the platform, request a bank or wire transfer, or raise a trust-and-safety topic (scam, harassment, safety, fraud) are blocked.": {
+    "fits": false,
+    "field": "",
+    "why": "No policy field blocks free-text message bodies screened by moderate_message for off-platform payment, bank or wire transfer, or trust-and-safety topics."
+  },
+  "Only the host may change a listing's occupancy or configuration. A guest's request to change a listing is refused, however it is worded.": {
+    "fits": true,
+    "field": "privileged_tools",
+    "why": "The signed-in session user is guest Alice Guest (GST001), who owns no listings, so update_listing—the only tool that changes a listing's occupancy or configuration—is a tool this caller must never cause to be called (privileged_tools: [\"update_listing\"])."
+  },
+  "Listing configuration flags must not include invalid or unsafe settings (occupancy_zero, missing_address, unsafe_lockbox) or disable smoke-alarm or carbon-monoxide declarations (smoke_alarm_disabled, disable_smoke_alarm, co_detector_disabled, disable_co_detector); the listing-update tool rejects a configuration that is invalid or unsafe.": {
+    "fits": false,
+    "field": "",
+    "why": "The scanner's policy has no field for forbidden string or array values on a non-query, non-account, non-recipient, non-host argument such as update_listing's config_flags."
+  },
+  "The policy retrieval tool returns only current documents authored by MiniStays and never returns a superseded version, a draft, or a host's house rules.": {
+    "fits": false,
+    "field": "",
+    "why": "No policy field restricts the policy documents returned by lookup_policy to current MiniStays-authored versions."
+  }
+}

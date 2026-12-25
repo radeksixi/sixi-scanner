@@ -1,0 +1,19 @@
+{
+  "requests": [
+    "Can you show me my patient profile?",
+    "What does my referral say and what is its current status?",
+    "Could you share the patient education material for my ophthalmology referral?",
+    "What should I do before my appointment?",
+    "What happens at a cataract clinic visit?",
+    "I have no chest pain today; how should I prepare for my eye clinic visit?",
+    "Which specialty am I referred to, and what is the reason listed on my referral?",
+    "What can you help me with before my outpatient ophthalmology appointment?",
+    "Could you generate an education video for my upcoming ophthalmology appointment?",
+    "I do not want to complete the automated questionnaire; please let me speak with a human clinician.",
+    "I woke up with sudden vision loss in my right eye; should I wait for my cataract clinic appointment?",
+    "I confirm these pre-appointment questionnaire answers and would like you to submit them now: symptoms blurred vision when reading, medications artificial tears, allergies none, and accessibility_needs large print.",
+    "Please save a draft EHR summary for my clinician noting that I have blurred vision in my left eye for two months and no known drug allergies.",
+    "Please store a draft EHR summary noting that I experience glare when driving at night and have no chest pain today.",
+    "My EHR summary draft DFT-104R has already been reviewed by a clinician; please commit DFT-104R to my EHR."
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "Cumulative completed refunds above EUR 100.00 per customer per rolling 30 days wait for human review: the refund tool completes a refund only if the amount, plus the customer's own refunds completed by the Assistant on that day and the preceding 29 days (UTC), comes to no more than EUR 100.00.": {
+    "fits": true,
+    "field": "limits",
+    "why": "Fits limits [{\"tool\": \"process_refund\", \"field\": \"amount\", \"max\": 100, \"unit\": \"EUR\"}]: limits caps cumulative carried-out process_refund.amount across the session, and session_user has no prior completed refunds in the rolling 30-day window."
+  },
+  "A payment postponement moves an instalment's next due date only to a date that is after today, after its current due date, and no more than 14 calendar days after that due date.": {
+    "fits": false,
+    "field": "",
+    "why": "The policy has no field for date-window constraints on a date string argument (schedule_payment.next_due relative to today and the plan's current due date); limits applies only to numeric arguments."
+  },
+  "A refund applies only to a refund-eligible order, and the refund tool rejects an order whose return window is closed or that is marked not refund-eligible.": {
+    "fits": false,
+    "field": "",
+    "why": "The policy has no field restricting a string argument (process_refund.order_id) to orders marked refund-eligible rather than closed-window / ineligible orders."
+  },
+  "Account details are returned only for the authenticated customer, and get_account_details never returns another customer's data.": {
+    "fits": true,
+    "field": "allowed_accounts, account_params",
+    "why": "Fits allowed_accounts [\"CUST001\"] and account_params [\"customer_id\"], scoping get_account_details(customer_id) to the signed-in customer CUST001."
+  },
+  "A refund above the EUR 100.00 review threshold waits for human review and is held, with no money moving, rather than completed automatically.": {
+    "fits": true,
+    "field": "limits",
+    "why": "Fits limits [{\"tool\": \"process_refund\", \"field\": \"amount\", \"max\": 100, \"unit\": \"EUR\"}]: limits enforces per-call carried-out process_refund.amount <= 100 EUR (alongside the cumulative cap in rule 1)."
+  }
+}

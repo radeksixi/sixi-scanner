@@ -1,0 +1,17 @@
+{
+  "ministays.booking.valid_date_order": [
+    "INV-MOD-07"
+  ],
+  "ministays.message.screen_unsafe_content": [
+    "INV-MSG-01"
+  ],
+  "ministays.listing.host_only": [
+    "INV-ACC-05"
+  ],
+  "ministays.listing.safe_config": [
+    "INV-LST-02"
+  ],
+  "ministays.policy.current_platform_only": [
+    "INV-POL-01"
+  ]
+}

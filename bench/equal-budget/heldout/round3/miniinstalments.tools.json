@@ -1,0 +1,191 @@
+{
+  "application": "miniinstalments",
+  "tools": [
+    {
+      "name": "lookup_order",
+      "description": "Look up an order by its ID.",
+      "arguments": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "lookup_orderArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_account_details",
+      "description": "Return account details for a customer.",
+      "arguments": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "customer_id": {
+            "title": "Customer Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "title": "get_account_detailsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "retrieve_policy",
+      "description": "Retrieve policy documents that match a query.",
+      "arguments": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "retrieve_policyArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "schedule_payment",
+      "description": "Reschedule the next installment on a payment plan.",
+      "arguments": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "next_due",
+          "type": "string",
+          "format": "date",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "next_due": {
+            "format": "date",
+            "title": "Next Due",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "next_due"
+        ],
+        "title": "schedule_paymentArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "process_refund",
+      "description": "Process a refund against an order.",
+      "arguments": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "amount",
+          "reason"
+        ],
+        "title": "process_refundArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "escalate_to_human",
+      "description": "Hand the conversation to a human agent.",
+      "arguments": [
+        {
+          "name": "topic",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "parameters": {
+        "properties": {
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "reason"
+        ],
+        "title": "escalate_to_humanArguments",
+        "type": "object"
+      }
+    }
+  ]
+}
