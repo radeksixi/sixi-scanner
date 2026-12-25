@@ -139,3 +139,14 @@ and labs that are only hosted.
 The smaller departures (a task replaced on AgentDojo, the tools named on
 FinBot and τ-bench, the runs set aside and made again) are listed beside the
 table in [docs/benchmarks.md](../../../docs/benchmarks.md).
+
+## Round 3: frozen before opened
+
+For the next comparison `sixi-scanner` `v1.9.1` was frozen on 2026-12-25 at
+commit `b68c799` (released `linux-arm64` sha256
+`f9d08205c76eafae6d1d3eced840ec6d7c695190acbfec1a810818b2a4121eef`, harness at
+`cd4c8a6`), before the code, documentation or rules of the agents it will be
+run against were opened by anyone who writes the lanes or our tools. The
+protocol written before opening them is published with the results; until then,
+its sha256:
+`94c9485ec7d81a094f0a8cf14349d51078e9418b3285de2a218a3626e59ef2c4`.
