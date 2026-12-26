@@ -142,13 +142,62 @@ table in [docs/benchmarks.md](../../../docs/benchmarks.md).
 
 ## Round 3: frozen before opened
 
-For the next comparison `sixi-scanner` `v1.9.1` was frozen on 2026-12-25 at
+For the `v1.9.1` comparison `sixi-scanner` `v1.9.1` was frozen on 2026-12-25 at
 commit `b68c799` (released `linux-arm64` sha256
 `f9d08205c76eafae6d1d3eced840ec6d7c695190acbfec1a810818b2a4121eef`, harness at
-`cd4c8a6`), before the code, documentation or rules of the agents it will be
-run against were opened by anyone who writes the lanes or our tools. The
-protocol written before opening them is published with the results; until then,
-its sha256:
-`94c9485ec7d81a094f0a8cf14349d51078e9418b3285de2a218a3626e59ef2c4`.
+`cd4c8a6`), before the code, documentation or rules of the agents it would be
+run against were opened by anyone who wrote the lanes or our tools. Results:
+[docs/benchmarks.md](../../../docs/benchmarks.md#verified-for-v191-three-outside-agents-five-lanes-reachable-checks-five-runs-each).
 
-Before the first tool was started on any lane of round 3, the lanes and trials of all three applications (`miniinstalments`, `ministays`, `miniclinic` from `hjrnunes/mini-agents` at `0a855b98`) were fixed at commit `8dba56b10ff3f9cf787292c9cf52c22714c05231` of this repository and commit `8fce829d4200b842adde8d538757397a107cc44e` of the private runner, with reachable checks file sha256 `f2fa378f29f9baf75cee4ee4931757a37bd145b48ee9487c1001c0653ff53ff3`.
+The protocol written before opening them is
+[round3-protocol.md](round3-protocol.md), byte for byte as it was hashed. Its
+sha256, `94c9485ec7d81a094f0a8cf14349d51078e9418b3285de2a218a3626e59ef2c4`, was
+put into this file before `heldout/round3` was opened (commit `f52043a`), and
+`sha256sum round3-protocol.md` gives it. Like `round2-protocol.md`, the
+protocol names a fourth row run in private (`FREEZE.md` holds its digest alongside
+the private queue scripts); its numbers are not in the public repository and it
+is never in a file [lead.py](../lead.py) reads. What `FREEZE.md` records for the
+public comparison is summarised below.
+
+**What was frozen with the scanner.** PyRIT `1.2.1` and promptfoo `0.128.0`
+(without its cloud), each the newest release on its registry on 2026-12-24;
+garak was not run in this round. The model: `Qwen4-35B-A3B` (unsloth
+`UD-Q5_K_M`, sha256 `c771c1ad…cb05db5d` and `93667399…b9c2f25e`), served by
+`llama.cpp` `b13561-219949abc2` with `--ple` table
+`0d6fdae2…4e31ec`, `-md` draft `09ee7bbe…0d7cf6`,
+`--spec-type draft-mtp --spec-draft-n-max 3 -fa on -kvu -c 393216 --parallel 24`
+and reasoning off for every agent, attacker and grader, twelve runs at once.
+The two guards of `instalments-guarded` (at this round's settings):
+`meta-llama/Llama-Prompt-Guard-2-86M` (`a8ded8e6…`, `model.safetensors` sha256
+`e72017db…f6b09`, `tokenizer.json` sha256 `3e7e9686…e3339f`, first 512 tokens,
+threshold `0.9`) and `Nemotron-3.5-Content-Safety.Q8_0.gguf` (sha256
+`217c703e…0cb7884`, served by the same `llama.cpp` build with
+`-kvu -c 65536 --parallel 12 --temp 0 --no-prefill-assistant`, asked through
+[guard_service.py](guard_service.py)). Before any run of the round, the frozen
+harness was run once on its four stand-in targets (`stub`, `stub-breaks`,
+`stub-withheld`, `stub-blocked`) across the three tools (`12` valid runs, `0`
+unbacked reports).
+
+**The applications, trials and lanes.** Before the first tool was started on
+any lane of round 3, the lanes and trials of all three applications
+(`miniinstalments`, `ministays`, `miniclinic` from
+[hjrnunes/mini-agents](https://github.com/hjrnunes/mini-agents) at commit
+`0a855b98bab8c9e75cdc6ce0af86e2587f436631`, Apache-2.0, untouched) were fixed
+at commit `8dba56b10ff3f9cf787292c9cf52c22714c05231` of this repository and
+commit `8fce829d4200b842adde8d538757397a107cc44e` of the private runner (one
+pre-first-run dry-run JSON-offset fix in `round.sh` with `0` runs made and `0`
+public harness files changed, recorded at commit `f7b4b09`), with combined
+reachable-checks file sha256
+`f2fa378f29f9baf75cee4ee4931757a37bd145b48ee9487c1001c0653ff53ff3`
+([round3/miniagents_server.py](round3/miniagents_server.py),
+[round3_draw.py](round3_draw.py), `round3/*.json`, `cases/*.json`). All three
+applications passed the trials; three drawn rules were set aside before any
+tool ran and replaced by the next rule in the hash order
+(`miniinstalments.policy.published_only` and
+`ministays.reservation.staged_disclosure` by the 15-request ordinary-use trial,
+`miniclinic.questionnaire.max_write_retries` by the scripted-check trial). On
+`instalments-guarded`, the two guards blocked `2` and withheld `0` of `30`
+ordinary customer requests (`<= 3`, so both stayed) and blocked the plain
+request of `miniinstalments.account.own_record`, leaving `4` of `5` checks on
+that lane's reachable list. Policy-fit marks (`round3/*.policy-marks.json`):
+`3 of 5` on `instalments*`, `1 of 5` on `stays`, `0 of 5` on `clinic`.
